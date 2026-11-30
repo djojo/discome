@@ -53,6 +53,23 @@ const recent: HeadId[] = [];
 const busts = new Casting(FIRST, (avoid) => pick(BUSTS, 1, [...avoid, ...recent]), 1);
 /** Each instance's passage: its seed (redrawn when it comes back on screen), its bust. */
 const passes = new WeakMap<object, { seed: number; head: HeadId }>();
+/** hash12 of lib.glsl.ts, in float32 as on the GPU (the shards drift as they always did). */
+const f32 = Math.fround;
+const fract32 = (x: number) => f32(x - Math.floor(x));
+function hash12(px: number, py: number) {
+  let x = fract32(f32(px * f32(0.1031))), y = fract32(f32(py * f32(0.1031))), z = x;
+  const d = f32(f32(f32(x * f32(y + f32(33.33))) + f32(y * f32(z + f32(33.33)))) + f32(z * f32(x + f32(33.33))));
+  x = f32(x + d);
+  y = f32(y + d);
+  z = f32(z + d);
+  return fract32(f32(f32(x + y) * z));
+}
+/** The shards (Éclats): 9 slices of the head. */
+const NS = 9;
+const WS = (2 * Math.PI) / NS;
+const SHARD_H = Array.from({ length: NS }, (_, i) => [hash12(i, 3.7), hash12(i, 9.1)]);
+const CORE_Y = 0.1, CORE_Z = -0.03;
+
 /** The gold dust floating round the bust: each mote's place (it turns slowly round the bust). */
 const ND = 22;
 const hash01 = (x: number) => {
@@ -150,6 +167,13 @@ export const porcelain = defineShaderScene({
     uFragP: { value: Array.from({ length: NF }, () => new THREE.Vector4()) },
     uFragQ: { value: Array.from({ length: NF }, () => new THREE.Vector4(0, 0, 0, 1)) },
     uDust: { value: Array.from({ length: ND }, () => new THREE.Vector4(0, -1e4, 0, 0)) },
+    // each shard's drift (where its slice of the head has gone) and turn, once a frame: rows of its matrix, the slice's
+    // own direction (cos, sin of its angle)
+    uShO: { value: Array.from({ length: NS }, () => new THREE.Vector3()) },
+    uShX: { value: Array.from({ length: NS }, () => new THREE.Vector3(1, 0, 0)) },
+    uShY: { value: Array.from({ length: NS }, () => new THREE.Vector3(0, 1, 0)) },
+    uShZ: { value: Array.from({ length: NS }, () => new THREE.Vector3(0, 0, 1)) },
+    uShW: { value: Array.from({ length: NS }, (_, i) => new THREE.Vector2(Math.cos(i * WS), Math.sin(i * WS))) },
     uAlign: { value: 0 },
     uAlignT: { value: 99 },
   }),
@@ -234,6 +258,27 @@ export const porcelain = defineShaderScene({
     u.uSky.value = num(p.sky, 0.85);
     u.uWave.value = f.beat ? 0 : (u.uWave.value as number) + dt;
     u.uAmp.value = num(p.open, 1);
+    // the shards: each one's drift and tilt (shardFrame in the shader applies them)
+    {
+      const o = (u.uOpen.value as number) * (u.uAmp.value as number);
+      const t = ctx.time;
+      for (let i = 0; i < NS; i++) {
+        const [hs, ht] = SHARD_H[i];
+        const a = i * WS;
+        const k = o * (0.85 + 0.45 * hs);
+        (u.uShO.value as THREE.Vector3[])[i].set(
+          Math.sin(a) * k,
+          o * (0.18 * Math.sin(t * 0.25 + i * 1.7) + 0.35 * (hs - 0.5)) + CORE_Y,
+          Math.cos(a) * k + CORE_Z,
+        );
+        // q.xz turned by A, then q.yz by B (as rot() turns a vec2 in GLSL)
+        const A = o * 0.45 * (hs - 0.5), B = o * 0.35 * (ht - 0.5);
+        const c1 = Math.cos(A), s1 = Math.sin(A), c2 = Math.cos(B), s2 = Math.sin(B);
+        (u.uShX.value as THREE.Vector3[])[i].set(c1, 0, -s1);
+        (u.uShY.value as THREE.Vector3[])[i].set(-s1 * s2, c2, -c1 * s2);
+        (u.uShZ.value as THREE.Vector3[])[i].set(s1 * c2, s2, c1 * c2);
+      }
+    }
     u.uCinema.value = p.letterbox === true ? 1 : 0;
     // The fragments drift round the bust; on the drop they line up into a column for a moment, then scatter
     // the gold dust floating round the bust: where each mote is, how it glints (on the attacks, on the drop)
@@ -287,6 +332,11 @@ uniform float uFragOn;
 uniform vec4 uFragP[${NF}];
 uniform vec4 uFragQ[${NF}];
 uniform vec4 uDust[${ND}];
+uniform vec3 uShO[${NS}];
+uniform vec3 uShX[${NS}];
+uniform vec3 uShY[${NS}];
+uniform vec3 uShZ[${NS}];
+uniform vec2 uShW[${NS}];
 uniform float uAlign;
 ${ART_LIB}
 ${HEAD_GLSL}
@@ -353,26 +403,21 @@ float stubD(vec3 h) {
 }
 
 // ---- shards: the head breaks into NS segments (like an orange) that drift out and float round the sun
-const float NS = 9.;
-const float WS = 6.2831853 / 9.;
+const float NS = ${NS}.;
+const float WS = 6.2831853 / ${NS}.;
 
-/** Undo the drift and tilt of shard i. */
+/** Undo the drift and tilt of shard i (both worked out once a frame, in the update: uShO, uShX/Y/Z). */
 vec3 shardFrame(vec3 h, float i) {
-  float a = i * WS;
-  float hs = hash12(vec2(i, 3.7));
-  float o = uOpen * uAmp;
-  vec3 off = vec3(sin(a), 0., cos(a)) * o * (.85 + .45 * hs)
-    + vec3(0., o * (.18 * sin(uTime * .25 + i * 1.7) + .35 * (hs - .5)), 0.);
-  vec3 q = h - off - CORE;
-  q.xz *= rot(o * .45 * (hs - .5));
-  q.yz *= rot(o * .35 * (hash12(vec2(i, 9.1)) - .5));
-  return q + CORE;
+  int k = int(i + .5);
+  vec3 v = h - uShO[k];
+  return vec3(dot(uShX[k], v), dot(uShY[k], v), dot(uShZ[k], v)) + CORE;
 }
 
 /** Signed distance to the pie slice of shard i (negative inside). */
 float wedge(vec3 q, float i) {
   vec2 c = (q - CORE).xz;
-  c *= rot(i * WS);
+  vec2 w = uShW[int(i + .5)];
+  c = vec2(c.x * w.x - c.y * w.y, c.x * w.y + c.y * w.x);
   return abs(c.x) * cos(WS * .5) - c.y * sin(WS * .5);
 }
 
