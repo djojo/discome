@@ -207,6 +207,10 @@ float cloudDensity(vec3 p, bool cheap) {
 
 float hgPhase(float c, float g) { return (1. - g * g) / pow(1. + g * g - 2. * g * c, 1.5) * .0796; }
 
+/** How finely the clouds are marched: the shortest step near the eye, how many samples toward the sun (1..4). */
+float gCloudStep = .4;
+float gCloudLight = 4.;
+
 /**
  * The clouds between the eye and tmax: their light (rgb) and what they let through (a). White where the sun reaches
  * them, grey in their depth and underneath, a silver lining against the sun, melting into the white far away.
@@ -232,11 +236,16 @@ vec4 cloudsO(vec3 ro, vec3 rd, float tmax) {
     vec3 p = ro + rd * t;
     bool far = t > 70.;
     float d = cloudDensity(p, far);
-    float dt = mix(.4, 3.5, smoothstep(8., 140., t));
+    float dt = mix(gCloudStep, 3.5, smoothstep(8., 140., t));
     if (d > .001) {
       // toward the sun: how much cloud the light crosses
       float ld = 0.;
-      for (int k = 1; k <= 4; k++) ld += cloudDensity(p + gSun * float(k * k) * .55, true);
+      for (int k = 1; k <= 4; k++) {
+        if (float(k) > gCloudLight) break;
+        ld += cloudDensity(p + gSun * float(k * k) * .55, true);
+      }
+      // (fewer samples toward the sun: as much shade, the nearest ones counting for the rest)
+      ld *= 4. / gCloudLight;
       // (the powder: the edges turned away from the sun stay darker than a thin veil would)
       float sunT = exp(-ld * 3.) * (1. - exp(-d * 4.));
       float h = clamp((p.y - gCloudBase) / gCloudThick, 0., 1.);
@@ -255,21 +264,29 @@ vec4 cloudsO(vec3 ro, vec3 rd, float tmax) {
   return vec4(L, T);
 }
 
-/** Wisps drifting through a band of height (base..base + thick) between the eye and tEnd, thin and broken (cover). */
+/**
+ * Wisps drifting through a band of height (base..base + thick) between the eye and tEnd, thin and broken (cover).
+ * Thin, soft mist: marched with longer steps and two samples toward the sun (they cross most of the view: at the
+ * clouds' own fineness they cost as much as everything else).
+ */
 vec4 wispsO(vec3 ro, vec3 rd, float tEnd, float base, float thick, float cover) {
   if (uCloudReady < .5) return vec4(0., 0., 0., 1.);
-  float b = gCloudBase, th = gCloudThick, cv = gCover, dn = gCloudDensity, cn = gColN;
+  float b = gCloudBase, th = gCloudThick, cv = gCover, dn = gCloudDensity, cn = gColN, cs = gCloudStep, cl = gCloudLight;
   gCloudBase = base;
   gCloudThick = thick;
   gCover = cover;
   gCloudDensity = .6;
   gColN = 0.;
+  gCloudStep = 1.4;
+  gCloudLight = 2.;
   vec4 r = cloudsO(ro, rd, tEnd);
   gCloudBase = b;
   gCloudThick = th;
   gCover = cv;
   gCloudDensity = dn;
   gColN = cn;
+  gCloudStep = cs;
+  gCloudLight = cl;
   return r;
 }
 

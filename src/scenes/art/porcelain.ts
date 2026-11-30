@@ -24,6 +24,14 @@ const FRAMINGS: Framing[] = [
   { az: 0.15, el: 0.62, dist: 4.2, target: [0, 0.02, 0.05], focal: 1.9, weight: 3, tag: "open" },
   { az: 0.02, el: 0.1, dist: 4.6, target: [0, -0.05, 0], focal: 1.95, weight: 2, tag: "open" },
   { az: -0.7, el: 0.3, dist: 4, target: [0, 0, 0], focal: 1.9, weight: 2, tag: "open" },
+  // The Fragments: wide, the bust and the whole round of its fragments in view (the close framings would put the
+  // camera among them and leave them out of the frame); on the drop the column they line up into stays in view
+  { az: 0.45, el: 0.1, dist: 7.2, target: [0, -0.15, 0], focal: 1.9, weight: 3, tag: "frag" },
+  { az: -0.75, el: 0.22, dist: 6.6, target: [0, -0.05, 0], focal: 1.95, weight: 2, tag: "frag" },
+  { az: 1.3, el: 0.02, dist: 6.2, target: [0, -0.1, 0], focal: 2, weight: 2, tag: "frag" },
+  { az: 0.05, el: -0.14, dist: 8, target: [0, -0.4, 0], focal: 1.8, weight: 2, tag: "frag" },
+  { az: 0.1, el: 0.2, dist: 7, target: [0, -0.1, 0], focal: 1.9, weight: 3, tag: "frag-open" },
+  { az: -0.35, el: 0.12, dist: 6.8, target: [0, -0.1, 0], focal: 1.9, weight: 2, tag: "frag-open" },
   // The night's title: from the front, so that it always reads (its centre sits at y = -.07)
   { az: 0, el: 0.05, dist: 4.1, target: [0, -0.07, 0], focal: 1.95, weight: 3, tag: "title" },
   { az: 0.24, el: 0.12, dist: 4.4, target: [0.05, -0.07, 0], focal: 1.95, weight: 2, tag: "title" },
@@ -45,6 +53,16 @@ const recent: HeadId[] = [];
 const busts = new Casting(FIRST, (avoid) => pick(BUSTS, 1, [...avoid, ...recent]), 1);
 /** Each instance's passage: its seed (redrawn when it comes back on screen), its bust. */
 const passes = new WeakMap<object, { seed: number; head: HeadId }>();
+/** The gold dust floating round the bust: each mote's place (it turns slowly round the bust). */
+const ND = 22;
+const hash01 = (x: number) => {
+  const v = Math.sin(x * 12.9898) * 43758.5453;
+  return v - Math.floor(v);
+};
+const dust = Array.from({ length: ND }, (_, i) => {
+  const c = new THREE.Vector3(hash01(i + 0.11) - 0.5, hash01(i + 0.37) - 0.5, hash01(i + 0.73) - 0.5).normalize();
+  return c.multiplyScalar(1.1 + 0.8 * hash01(i + 0.91));
+});
 /** The fragments of marble floating round the bust: drums, capitals, shards. */
 const NF = 10;
 const frag = Array.from({ length: NF }, (_, i) => {
@@ -131,12 +149,15 @@ export const porcelain = defineShaderScene({
     uFragOn: { value: 0 },
     uFragP: { value: Array.from({ length: NF }, () => new THREE.Vector4()) },
     uFragQ: { value: Array.from({ length: NF }, () => new THREE.Vector4(0, 0, 0, 1)) },
+    uDust: { value: Array.from({ length: ND }, () => new THREE.Vector4(0, -1e4, 0, 0)) },
     uAlign: { value: 0 },
     uAlignT: { value: 99 },
   }),
   update(u, f, p, dt, ctx) {
     // The night's title instead of a head: in bands about a letter wide, which drift apart on the drop
     const title = p.head === TITLE_HEAD;
+    // (the Fragments plan: its own wide framings)
+    const frags = p.fragments === true && !title;
     let id = p.head;
     if (id === ANTIQUE) {
       const seed = u.uSeed.value as number;
@@ -159,7 +180,7 @@ export const porcelain = defineShaderScene({
     let target = f.section === "build" ? 0.1 * f.buildProgress : f.section === "drop" ? 1 : 0;
     if (f.drop) {
       target = 1;
-      ctx.camera?.request(title ? "title-open" : "open");
+      ctx.camera?.request(title ? "title-open" : frags ? "frag-open" : "open");
     }
     // the doves: on the drop they fly out of the opened head, past us; now and then a flight far behind the bust
     const dside = (u.uSeed.value as number) < 50 ? -1 : 1;
@@ -191,7 +212,9 @@ export const porcelain = defineShaderScene({
     if (ctx.camera)
       ctx.camera.allow = title
         ? (fr) => fr.tag === "title" || (fr.tag === "title-open" && opened)
-        : (fr) => !fr.tag?.startsWith("title") && (fr.tag !== "open" || opened);
+        : frags
+          ? (fr) => fr.tag === "frag" || (fr.tag === "frag-open" && opened)
+          : (fr) => !fr.tag?.startsWith("title") && !fr.tag?.startsWith("frag") && (fr.tag !== "open" || opened);
     // Shell or shards: the style only changes while the head is closed
     if (open > 0.5) u.uWasOpen.value = 1;
     if (open < 0.02) {
@@ -213,6 +236,13 @@ export const porcelain = defineShaderScene({
     u.uAmp.value = num(p.open, 1);
     u.uCinema.value = p.letterbox === true ? 1 : 0;
     // The fragments drift round the bust; on the drop they line up into a column for a moment, then scatter
+    // the gold dust floating round the bust: where each mote is, how it glints (on the attacks, on the drop)
+    const dt8 = Math.floor(ctx.time * 8);
+    dust.forEach((m, i) => {
+      const a = ctx.time * 0.02 + i, ca = Math.cos(a), sa = Math.sin(a);
+      const g = 0.08 + 2.2 * f.onsetPulse * Math.pow(hash01(i * 7.13 + dt8 * 0.917), 4) + f.dropPulse * 1.2;
+      (u.uDust.value as THREE.Vector4[])[i].set(m.x * ca - m.z * sa, m.y + 0.15 * Math.sin(ctx.time * 0.15 + i) - 0.1, m.x * sa + m.z * ca, g);
+    });
     u.uFragOn.value = p.fragments === true && !title ? 1 : 0;
     if (u.uFragOn.value === 1) {
       if (f.drop) u.uAlignT.value = 0;
@@ -256,6 +286,7 @@ uniform vec2 uFit;
 uniform float uFragOn;
 uniform vec4 uFragP[${NF}];
 uniform vec4 uFragQ[${NF}];
+uniform vec4 uDust[${ND}];
 uniform float uAlign;
 ${ART_LIB}
 ${HEAD_GLSL}
@@ -433,10 +464,27 @@ float fragShape(vec3 q, float i) {
   b = max(b, dot(q, normalize(vec3(.6, .7, .3))) - .45);
   return max(b, dot(q, normalize(vec3(-.5, -.4, .7))) - .35);
 }
+/**
+ * The fragments this pixel's ray comes near (a bit each; fragsMask): the others are never evaluated. With a margin, so
+ * that the normal and the ambient occlusion round the hit still see the fragments beside it.
+ */
+int gFragMask = 0;
+void fragsMask(vec3 ro, vec3 rd) {
+  gFragMask = 0;
+  if (uFragOn < .5) return;
+  for (int i = 0; i < ${NF}; i++) {
+    vec4 c = uFragP[i];
+    vec3 oc = ro - c.xyz;
+    float R = c.w * 1.5 + .6;
+    float b = dot(oc, rd), h = b * b - dot(oc, oc) + R * R;
+    if (h > 0. && -b + sqrt(h) > 0.) gFragMask |= 1 << i;
+  }
+}
 float fragsD(vec3 p) {
   gFragD = 1e3;
-  if (uFragOn < .5) return 1e3;
+  if (gFragMask == 0) return 1e3;
   for (int i = 0; i < ${NF}; i++) {
+    if ((gFragMask & (1 << i)) == 0) continue;
     vec4 c = uFragP[i];
     vec3 q = p - c.xyz;
     float b = length(q) - c.w * 1.5;
@@ -500,6 +548,10 @@ void main() {
   gSeaY = -9.;
   gCloudBase = -21.;
   gCloudThick = 13.;
+  // (the sea of clouds is always far below the bust, eight units at least: no need of the fine steps near the eye,
+  // nor of the fourth sample toward the sun)
+  gCloudStep = .9;
+  gCloudLight = 3.;
   gCover = .6;
   gWind = vec2(uTime * .9 + uSeed * 50., uTime * .25);
   gCloudGlow = .35 * exp(-uWave * 1.6);
@@ -518,7 +570,8 @@ void main() {
   vec3 col = heavenV(ro, rd, 300.);
   col += uAccent * sunRays(rd, 3.) * (.3 + .5 * uLeak + .3 * uBeat);
   col *= 1. - .4 * uTitle * (1. - .35 * smoothstep(.2, .9, length(uv)));
-  // March, gathering the glow of the inner sun
+  // March, gathering the glow of the inner sun (and only among the fragments this ray comes near)
+  fragsMask(ro, rd);
   float t = .05, tt = -1., glow = 0.;
   for (int i = 0; i < 115; i++) {
     float d = map(ro + rd * t);
@@ -603,9 +656,10 @@ void main() {
       }
     }
   }
-  // wisps of cloud drifting by at the bust's height, now and then before it (not before the night's title)
+  // wisps of cloud drifting by at the bust's height, now and then before it (not before the night's title); out to a
+  // little beyond the bust (further back, the sea of clouds takes over)
   if (uTitle < .5) {
-    vec4 wv = wispsO(ro, rd, tt > 0. ? tt : 24., -1.7, 3.4, .3);
+    vec4 wv = wispsO(ro, rd, tt > 0. ? tt : 13., -1.7, 3.4, .3);
     col = col * wv.a + wv.rgb;
   }
   // the glow of the sun inside, round it
@@ -633,18 +687,13 @@ void main() {
     col += uAccent * acc / 6. * uLeak * (.7 + .9 * uHat) * 1.8;
   }
 
-  // Gold dust floating round the bust, glinting on the attacks
-  for (int i = 0; i < 22; i++) {
-    float fi = float(i);
-    vec3 c = vec3(hash12(vec2(fi, 1.)), hash12(vec2(fi, 2.)), hash12(vec2(fi, 3.))) - .5;
-    vec3 pp = normalize(c) * (1.1 + .8 * hash12(vec2(fi, 4.)));
-    pp.xz *= rot(uTime * .02 + fi);
-    pp.y += .15 * sin(uTime * .15 + fi) - .1;
+  // Gold dust floating round the bust, glinting on the attacks (its places come from the update, once a frame)
+  for (int i = 0; i < ${ND}; i++) {
+    vec3 pp = uDust[i].xyz;
     float s = dot(pp - ro, rd);
     if (s < 0. || (tt > 0. && s > tt)) continue;
     float d = length(pp - ro - rd * s);
-    float glint = .08 + 2.2 * uHat * pow(hash12(vec2(fi, floor(uTime * 8.))), 4.) + uDrop * 1.2;
-    col += uAccent * exp(-d * 420.) * glint;
+    col += uAccent * exp(-d * 420.) * uDust[i].w;
   }
 
   // Light shafts in the air, the bust's shadow cut out of them: rays streaming round it when the sun is behind; they
