@@ -14,20 +14,21 @@ const NV = KINDS.length;
 
 /** The camera's places for each plan, relative to the convoy (x across, y up, z along it: + ahead). */
 const SHOTS = {
+  // (the chase stays behind the whole column or out beside its lanes, which wander ±3 m: never among the vehicles)
   convoi: [
-    { cam: [10.5, 0.8, 2], look: [0, 1.2, -2] },
-    { cam: [-7, 0.5, 14], look: [0, 1.4, 0] },
-    { cam: [6, 5.5, -14], look: [0, 0.8, 6] },
-    { cam: [-10, 1.2, -4], look: [0, 1.5, 4] },
+    { cam: [10.5, 0.8, 2], look: [0, 1.2, -2], lens: 1.5 },
+    { cam: [-9, 0.5, 18], look: [0, 1.4, 0], lens: 1.6 },
+    { cam: [6, 5.5, -18], look: [0, 0.8, 6], lens: 1.5 },
+    { cam: [-10.5, 1.2, -4], look: [0, 1.5, 4], lens: 1.5 },
   ],
   poursuite: [
-    { cam: [2.2, 0.8, -9.5], look: [0.4, 1.4, 6] },
-    { cam: [-3, 1, -8], look: [0.2, 1.4, 8] },
-    { cam: [3.7, 0.5, 1], look: [-0.5, 1.2, 10] },
+    { cam: [1.2, 0.7, -18.5], look: [0.5, 1.3, 0], lens: 2.3 },
+    { cam: [-7.5, 0.9, -18], look: [0, 1.4, 4], lens: 2.1 },
+    { cam: [10.5, 0.5, -8], look: [0, 1.2, 8], lens: 1.9 },
   ],
 };
 
-type State = { seed: number; phrase: number; shot: number; cam: number[]; look: number[]; gcam: number[]; glook: number[]; flames: number[]; zoff: number[] };
+type State = { seed: number; phrase: number; shot: number; cam: number[]; look: number[]; gcam: number[]; glook: number[]; lens: number; glens: number; flames: number[]; zoff: number[] };
 const states = new WeakMap<object, State>();
 
 /**
@@ -69,6 +70,7 @@ export const convoy = defineShaderScene({
     uCam: { value: new THREE.Vector3() },
     uLook: { value: new THREE.Vector3() },
     uDust: { value: 0.5 },
+    uLens: { value: 1.5 },
     uSpin: { value: 0 },
   }),
   update(u, f, p, dt, ctx) {
@@ -76,7 +78,7 @@ export const convoy = defineShaderScene({
     let s = states.get(u);
     if (!s || s.seed !== u.uSeed.value) {
       const sh = shots[Math.floor(Math.random() * shots.length)];
-      states.set(u, (s = { seed: u.uSeed.value as number, phrase: -1, shot: 0, cam: [...sh.cam], look: [...sh.look], gcam: [...sh.cam], glook: [...sh.look], flames: KINDS.map(() => 0), zoff: KINDS.map(() => 0) }));
+      states.set(u, (s = { seed: u.uSeed.value as number, phrase: -1, shot: 0, cam: [...sh.cam], look: [...sh.look], gcam: [...sh.cam], glook: [...sh.look], lens: sh.lens, glens: sh.lens, flames: KINDS.map(() => 0), zoff: KINDS.map(() => 0) }));
     }
     const phrase = f.bpm > 0 ? Math.floor(f.bar / 8) : Math.floor(ctx.time / 16);
     if (phrase !== s.phrase || f.camCut) {
@@ -84,9 +86,11 @@ export const convoy = defineShaderScene({
       const sh = shots[Math.floor(Math.random() * shots.length)];
       s.gcam = [...sh.cam];
       s.glook = [...sh.look];
+      s.glens = sh.lens;
       if (f.camCut) {
         s.cam = [...sh.cam];
         s.look = [...sh.look];
+        s.lens = sh.lens;
       }
     }
     const e = 1 - Math.exp(-dt * 0.5);
@@ -94,6 +98,8 @@ export const convoy = defineShaderScene({
       s.cam[k] += (s.gcam[k] - s.cam[k]) * e;
       s.look[k] += (s.glook[k] - s.look[k]) * e;
     }
+    s.lens += (s.glens - s.lens) * e;
+    u.uLens.value = s.lens;
     (u.uCam.value as THREE.Vector3).fromArray(s.cam);
     (u.uLook.value as THREE.Vector3).fromArray(s.look);
     u.uDust.value = num(p.dust, 0.5) * (f.section === "drop" ? 1.25 : 1);
@@ -126,6 +132,7 @@ uniform vec3 uCam;
 uniform vec3 uLook;
 uniform float uDust;
 uniform float uSpin;
+uniform float uLens;
 ${ART_LIB}
 ${FLIGHT_GLSL}
 ${PLAYA_GLSL}
@@ -280,6 +287,14 @@ vec3 beams(vec3 p, vec3 rd, bool scatter) {
         c += LAMP_C * 1.6 * cone * ph / (1. + d * d * .25);
       } else c += LAMP_C * 16. * cone / (1. + d * d * .12);
     }
+  // the tail lights' red glow in the dust behind each of them
+  if (scatter)
+    for (int i = 0; i < ${NV}; i++) {
+      vec4 v = uVeh[i];
+      vec3 tl = vec3(v.x, .9, gZ0 - v.y + (v.z < .5 ? 3.8 : v.z < 1.5 ? 1.9 : 2.5));
+      vec3 w = p - tl;
+      c += vec3(1., .1, .05) * .3 / (1. + dot(w, w) * 1.5);
+    }
   return c;
 }
 
@@ -338,7 +353,7 @@ void main() {
   vec3 ro = vec3(uCam.x, uCam.y, gZ0 - uCam.z);
   vec3 ta = vec3(uLook.x, uLook.y, gZ0 - uLook.z);
   uv += flightShake();
-  float focal = flightFocal(1.5);
+  float focal = flightFocal(uLens);
   vec3 rd = lookAt(ro, ta) * normalize(vec3(uv, focal));
   gPix = 1. / (uRes.y * focal);
 
