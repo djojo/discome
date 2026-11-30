@@ -42,6 +42,7 @@ npm run dev   # http://localhost:3000
   - Le titre est écrit dans la police du monde, servie par l'application (aucun appel externe pendant la soirée). Il devient un champ de distance en relief, bombé ou taillé, que les scènes à têtes sculptent comme une tête (`src/brand/`).
   - « Rappel » : jamais, ou toutes les 5, 10 ou 15 minutes, le plan Titre du monde revient sur un moment calme (une coupe du groove, l'entrée d'un breakdown), jamais pendant une montée ou un drop.
   - « Signature dans un coin » : le titre ou la silhouette du logo (rainurée) en petit sur toutes les scènes, nette, une ombre douce dessous, effacée pendant le plan Titre ; sa taille (petite, moyenne, grande), son coin et son opacité se règlent. Tout reste dans le navigateur.
+- **Partager un mode** : un lien ouvre Discome dans un mode précis (les mondes, leur enchaînement, le réalisateur, le nom de la soirée, la source, le mode écran), sans toucher aux réglages de celui qui l'ouvre. Voir [Partager un mode](#partager-un-mode).
 - **Têtes** : les scènes de visage (le Ciel intérieur, Topographie, Profil, Trame, Mercure, Métamorphose), l'Architecte et le Colosse du Monolithe ont un réglage « Tête », rangé par familles :
   - Animaux : tigre, loup, faucon, lion, hibou, bélier (bustes de Printables) ; cobra, panthère, ours, cerf, éléphant (sculptés en code) ;
   - Visages : la tête humaine sculptée en code, et douze portraits de Rome et de Grèce scannés par le SMK de Copenhague (domaine public) : Romaine âgée, Lysimaché, Dame aux boucles, Giulia, Minatia Polla, Héra, Memnon, Antinoüs, Marc Aurèle, Socrate, Pseudo-Sénèque, Homère ;
@@ -198,6 +199,28 @@ npm run dev   # http://localhost:3000
 | `F` | Plein écran |
 | `H` | Masquer l'interface |
 
+## Partager un mode
+
+Un lien ouvre Discome dans un mode précis, par exemple le seul monde Tanit pour un camp :
+
+```
+https://<adresse de Discome>/?mondes=tanit&enchainer=non&realisateur=club&titre=Tanit+Temple&source=demo&ecran=1
+```
+
+| Paramètre | Valeurs | Effet |
+| --- | --- | --- |
+| `mondes` | une liste séparée par des virgules : `tanit`, `circuit`, `olympe`, `mycelium`… | Les seuls mondes de la rotation ; on démarre dans le premier. Le nom du monde (sans accent) ou son identifiant (`olympe` comme `porcelaine`). Classique seulement seul. |
+| `enchainer` | `non`, `break`, `4`, `8` | Pas d'enchaînement, ou un changement de monde à chaque breakdown, toutes les 4 ou 8 phrases. Sans ce paramètre : enchaînés au breakdown s'il y a plusieurs mondes. |
+| `realisateur` | `manuel`, `chill`, `club`, `rave` | Le réalisateur, gardé d'un monde à l'autre (sans lui, chaque monde amène le sien). |
+| `titre`, `soustitre` | du texte (30 caractères) | Le nom de la soirée et sa deuxième ligne. Sans titre : le nom du monde avec DISCOME. Un logo ne voyage pas dans un lien. |
+| `source` | `demo`, `micro`, `onglet`, `youtube` | La source proposée en premier sur l'accueil. |
+| `ecran` | `1` | Au clic de départ : plein écran et interface masquée (`H` la fait revenir). |
+
+- Un lien décrit un mode entier : ce qu'il ne dit pas reprend les réglages par défaut de Discome. Chacun garde seulement les préférences de son appareil (qualité, sensibilité, « Limiter les flashs »).
+- Pendant la visite rien n'est enregistré. En haut du panneau, « Garder ces réglages » les fait siens (ses mondes personnels, son logo et ses retouches restent), « Revenir à mes réglages » rend les siens ; l'adresse redevient simple.
+- Un clic reste nécessaire au départ : les navigateurs ne laissent pas une page jouer du son, ouvrir le micro ou partager un onglet sans geste.
+- Pour créer un lien : panneau › Mondes › « Partager ce mode ». Il part du mode à l'écran (les mondes allumés, celui à l'écran en premier, l'enchaînement) ; on y ajoute le réalisateur, le nom de la soirée, une source, le mode écran, puis « Copier le lien ». Créé depuis `localhost`, il ne marche que sur cette machine : le créer depuis la version en ligne.
+
 ## Architecture
 
 ```
@@ -238,7 +261,7 @@ src/
     art/tanit.ts         Ce que les scènes de Tanit partagent : le vent, les canons à flammes, les braises (calculées une fois par image)
     art/casting.ts       Distribution par passage (Muséum) et défilé (Ancêtres) : les têtes suivantes se chargent pendant que celles-ci jouent
     2d/  shader/  3d/    Scènes classiques ; 3d/humanoid/ : danseuse, corps de particules (l'androïde est dans art/)
-  components/            Visualizer (boucle, sources, HUD), ControlPanel, BrandSettings, YouTubePlayer, settings
+  components/            Visualizer (boucle, sources, HUD), ControlPanel, BrandSettings, YouTubePlayer, settings ; share.ts et ShareSettings : le lien d'un mode partagé
 public/models/           Michelle.glb (personnage Mixamo des exemples three.js)
 public/heads/            Têtes converties (grilles de distances), crédits et licences
 scripts/bake-heads.mjs   Conversion des bustes et des scans (STL, 3MF, OBJ, PLY, glTF de assets/heads-src/, calés par assets/heads.config.json)
