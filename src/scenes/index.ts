@@ -28,6 +28,7 @@ import { wheels } from "./art/wheels";
 import { convoy } from "./art/convoy";
 import { motel } from "./art/motel";
 import { fireDancers } from "./art/fireDancers";
+import { island } from "./art/island";
 import { timeHall } from "./art/timehall";
 import { assembly } from "./art/assembly";
 import { temple } from "./art/temple";
@@ -140,6 +141,7 @@ export const SCENES: SceneDef[] = [
   convoy,
   motel,
   fireDancers,
+  island,
   timeHall,
   assembly,
   temple,

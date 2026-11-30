@@ -625,6 +625,8 @@ export const LOOKS: Look[] = [
       { id: "tanit-motel", key: "motel-nuit", label: "Le Motel, la nuit", weight: 2, role: "calm", params: { palette: "motel" }, vary: { palettes: ["motel"] } },
       { id: "tanit-firedancers", key: "danseurs", label: "Les Danseurs de feu", weight: 3, role: "build", params: { palette: "tanitNuit" }, vary: { palettes: ["tanitNuit"] } },
       { id: "tanit-firedancers", key: "conclave", label: "Le Cercle de feu", weight: 2, role: "drop", params: { palette: "tanitNuit" }, vary: { palettes: ["tanitNuit"] } },
+      { id: "tanit-island", key: "ile", label: "L'Île", weight: 3, role: "calm", params: { palette: "tanitNuit", start: 0.15 }, vary: { palettes: ["tanitNuit"] } },
+      { id: "tanit-island", key: "ile-nuit", label: "L'Île, la nuit", weight: 3, role: "after", params: { palette: "tanitNuit", start: 0.8 }, vary: { palettes: ["tanitNuit"] } },
     ],
     // no background: the playa's night fills the frame
     // the night's title written in the goddess's gold dust, in the camp's Didone, the sign of Tanit over it; on the drop
