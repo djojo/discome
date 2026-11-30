@@ -55,6 +55,8 @@ export interface Settings {
   sensitivity: number;
   /** Auto VJ mode. */
   director: DirectorMode;
+  /** A director kept from one world to the next (a shared link's); null: each world brings its own. */
+  directorHold: DirectorMode | null;
   /** Director varies palette and settings on each cut. */
   vary: boolean;
   /** Director keeps the current scene. */
@@ -103,6 +105,7 @@ export function defaultSettings(): Settings {
     params: Object.fromEntries(SCENES.map((s) => [s.id, defaultParams(s)])),
     sensitivity: 1,
     director: "club",
+    directorHold: null,
     vary: true,
     locked: false,
     quality: "auto",
@@ -176,7 +179,7 @@ export function applyLook(s: Settings, look: Look): Settings {
     const shot = pickShot(backgrounds, [sceneForKey(sceneId, looks)?.id ?? null, s.layer.sceneId]);
     background = { ...background, sceneId: shot?.id ?? null, opacity: look.bgOpacity ?? 0.4, tint: shot?.tint ?? true };
   }
-  return { ...s, lookId: look.id, fx: lookFx(look), params, sceneId, background, layer, director: look.director ?? s.director };
+  return { ...s, lookId: look.id, fx: lookFx(look), params, sceneId, background, layer, director: s.directorHold ?? look.director ?? s.director };
 }
 
 /** Enter a world and cut to one of its plans (weighted draw, avoiding what is on screen). */
@@ -261,6 +264,7 @@ export function loadSettings(): Settings {
       transition: TRANSITIONS.some((t) => t.id === saved.transition) ? saved.transition! : base.transition,
       quality: saved.quality && saved.quality in QUALITY_DPR ? saved.quality : base.quality,
       director: DIRECTOR_MODES.some((m) => m.id === saved.director) ? saved.director! : base.director,
+      directorHold: DIRECTOR_MODES.some((m) => m.id === saved.directorHold) ? saved.directorHold! : null,
       // effects added since the save take the world's value
       fx: { ...lookFx(looks.find((l) => l.id === lookId) ?? LOOKS[0]), ...(saved.fx ?? {}) },
       customLooks: Array.isArray(saved.customLooks) ? saved.customLooks : [],

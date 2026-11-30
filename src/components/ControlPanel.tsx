@@ -240,7 +240,7 @@ export function ControlPanel({
             <button
               key={m.id}
               className={`chip chip-center ${settings.director === m.id ? "chip-active" : ""}`}
-              onClick={() => onSettings({ director: m.id })}
+              onClick={() => onSettings({ director: m.id, directorHold: null })}
             >
               {m.label}
             </button>
