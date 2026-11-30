@@ -22,6 +22,7 @@ import { cloudSea } from "./art/cloudsea";
 import { playa } from "./art/playa";
 import { goddess } from "./art/goddess";
 import { effigy } from "./art/effigy";
+import { tanitTemple } from "./art/tanitTemple";
 import { timeHall } from "./art/timehall";
 import { assembly } from "./art/assembly";
 import { temple } from "./art/temple";
@@ -128,6 +129,7 @@ export const SCENES: SceneDef[] = [
   playa,
   goddess,
   effigy,
+  tanitTemple,
   timeHall,
   assembly,
   temple,
