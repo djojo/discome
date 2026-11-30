@@ -618,6 +618,7 @@ export const LOOKS: Look[] = [
       { id: "tanit-temple", key: "offrande", label: "La Combustion lente", weight: 3, role: "after", params: { palette: "tanitNuit", burn: "now" }, vary: { palettes: ["tanitNuit"] } },
       { id: "tanit-pulpo", key: "pulpo", label: "El Pulpo Mecánico", weight: 3, role: "drop", params: { palette: "tanitNuit" }, vary: { palettes: ["tanitNuit"] } },
       { id: "tanit-pulpo", key: "pulpo-nuit", label: "Le Pulpo dans la nuit", weight: 2, role: "calm", params: { palette: "tanitNuit" }, vary: { palettes: ["tanitNuit"] } },
+      { id: "tanit-wheels", key: "roues", label: "Les Roues", weight: 3, role: "build", params: { palette: "tanitNuit" }, vary: { palettes: ["tanitNuit"] } },
     ],
     // no background: the playa's night fills the frame
     fx: { grain: 0.07, vignette: 0.3, bloom: 0.55, trails: 0.1, chroma: 0.06, saturation: 1.05, contrast: 1.06, accents: 0.6 },
