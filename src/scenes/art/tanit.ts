@@ -6,7 +6,7 @@ import * as THREE from "three";
  */
 
 /** How many embers a scene draws at once (fire.glsl.ts, uEmb). */
-export const N_EMBERS = 32;
+export const N_EMBERS = 48;
 
 export const emberUniforms = () => ({
   uEmb: { value: Array.from({ length: N_EMBERS }, () => new THREE.Vector4(0, 0, 0, 0)) },

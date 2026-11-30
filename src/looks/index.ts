@@ -612,6 +612,8 @@ export const LOOKS: Look[] = [
       { id: "tanit-playa", key: "tempete", label: "La Tempête", weight: 2, role: "arc", params: { palette: "tanitNuit", night: 0.8 }, vary: { palettes: ["tanitNuit", "poussiere"] } },
       { id: "tanit-goddess", key: "deesse", label: "La Déesse de poussière", weight: 3, role: "calm", params: { palette: "tanitNuit" }, vary: { palettes: ["tanitNuit"] } },
       { id: "tanit-goddess", key: "signe", label: "Le Signe", weight: 2, role: "arc", params: { palette: "tanitNuit", night: 0.8 }, vary: { palettes: ["tanitNuit"] } },
+      { id: "tanit-effigy", key: "geant", label: "Le Géant de bois", weight: 3, role: "arc", params: { palette: "tanitNuit" }, vary: { palettes: ["tanitNuit"] } },
+      { id: "tanit-effigy", key: "brasier", label: "Le Brasier", weight: 2, role: "drop", params: { palette: "tanitNuit", start: "burning" }, vary: { palettes: ["tanitNuit"] } },
     ],
     // no background: the playa's night fills the frame
     fx: { grain: 0.07, vignette: 0.3, bloom: 0.55, trails: 0.1, chroma: 0.06, saturation: 1.05, contrast: 1.06, accents: 0.6 },
