@@ -67,7 +67,7 @@ vec4 flameJet(vec3 ro, vec3 rd, vec3 b, float age, float on, float h, float seed
       float dens = prof * smoothstep(.2, .7, n) * 2.2 * (.25 + .75 * heat);
       float hk = clamp(prof * (1.2 - .7 * k) * heat * (.35 + .9 * n), 0., 1.);
       L += T * fireRamp(hk) * dens * ds * 1.6;
-      T *= exp(-dens * ds * .12);
+      T *= exp(-dens * ds * .04);
     }
     t += ds;
   }

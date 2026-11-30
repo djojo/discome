@@ -28,7 +28,7 @@ const LED: [number, number, number][] = [
 
 type Bike = { x: number; z: number; dir: number; speed: number; c: number; f: number; on: number; phase: number };
 type Devil = { x: number; z: number; h: number; life: number; age: number };
-type Car = { x: number; z: number; speed: number; on: number };
+type Car = { x: number; z: number; h: number; speed: number; on: number };
 type State = {
   wind: Wind;
   embers: Embers;
@@ -67,7 +67,7 @@ function newState(night: number): State {
     jets: Array.from({ length: NJ }, () => new Jet()),
     bikes: Array.from({ length: NB }, () => ({ x: 0, z: 0, dir: 0, speed: 0, c: 0, f: 1, on: 0, phase: 0 })),
     devils: Array.from({ length: ND }, () => ({ x: 0, z: 0, h: 0, life: 0, age: 99 })),
-    cars: Array.from({ length: NC }, () => ({ x: 0, z: 0, speed: 0, on: 0 })),
+    cars: Array.from({ length: NC }, () => ({ x: 0, z: 0, h: 0, speed: 0, on: 0 })),
     carSide: Math.random() < 0.5 ? -1 : 1,
     carDist: 30,
     carAhead: 70,
@@ -148,7 +148,7 @@ export const playa = defineShaderScene({
     uJetOn: { value: Array.from({ length: NJ }, () => new THREE.Vector2(0.3, 6)) },
     uArtCar: { value: new THREE.Vector3() },
     uDevil: { value: Array.from({ length: ND }, () => new THREE.Vector4()) },
-    uCar: { value: Array.from({ length: NC }, () => new THREE.Vector3()) },
+    uCar: { value: Array.from({ length: NC }, () => new THREE.Vector4()) },
     uPL: { value: Array.from({ length: NL }, () => new THREE.Vector4(0, -100, 0, 1)) },
     uPLC: { value: Array.from({ length: NL }, () => new THREE.Vector3()) },
   }),
@@ -225,10 +225,11 @@ export const playa = defineShaderScene({
       (u.uPLC.value as THREE.Vector3[])[i].set(c[0] * b.on * 0.5, c[1] * b.on * 0.5, c[2] * b.on * 0.5);
     });
 
-    // ---- the art car and its flame cannons: it keeps pace ahead, off to one side
-    const ce = 1 - Math.exp(-dt * 0.08);
-    s.carDist += (s.carSide * s.carDistGoal - s.carDist) * ce;
-    s.carAhead += (s.carAheadGoal - s.carAhead) * ce;
+    // ---- the art car and its flame cannons: it keeps pace ahead, off to one side; in the storm it comes close, its
+    // fire lighting the dust from inside
+    const ce = 1 - Math.exp(-dt * (storming ? 0.5 : 0.08));
+    s.carDist += (s.carSide * (storming ? 11 : s.carDistGoal) - s.carDist) * ce;
+    s.carAhead += ((storming ? 22 : s.carAheadGoal) - s.carAhead) * ce;
     const carX = s.carDist, carZ = camZ - s.carAhead;
     (u.uArtCar.value as THREE.Vector3).set(carX, 0, carZ);
     if (f.beat) s.beats++;
@@ -250,7 +251,7 @@ export const playa = defineShaderScene({
       (u.uJetOn.value as THREE.Vector2[])[i].set(j.on, j.h);
     });
     const fl = Math.max(...s.jets.map((j) => j.light));
-    (u.uPL.value as THREE.Vector4[])[NB].set(carX, 6, carZ, 16);
+    (u.uPL.value as THREE.Vector4[])[NB].set(carX, 6, carZ, 13);
     (u.uPLC.value as THREE.Vector3[])[NB].set(fl * 3.4, fl * 1.3, fl * 0.25);
     s.embers.step(u, dt, s.wind.x, s.wind.z);
 
@@ -269,14 +270,20 @@ export const playa = defineShaderScene({
       (u.uDevil.value as THREE.Vector4[])[i].set(d.x, d.z, d.h * (0.7 + 0.5 * build), k * (1 - s!.storm));
     });
 
-    // ---- out of the storm, vehicles: their headlights first
+    // ---- out of the storm, vehicles: their headlights first; one comes at us, another crosses ahead
     s.cars.forEach((c, i) => {
-      if (c.on <= 0 || c.z > camZ + 6) {
-        if (storming && Math.random() < dt * 0.5) Object.assign(c, { x: camX + (i === 0 ? -1 : 1) * rnd(3, 7), z: camZ - rnd(60, 80), speed: rnd(5, 9), on: 1 });
-        else c.on = 0;
+      const fx = Math.sin(c.h);
+      const passed = c.z > camZ + 6 || Math.hypot(c.x - camX, c.z - camZ) > 95 || (i === 1 && (c.x - camX) * fx > 34);
+      if (c.on <= 0 || passed) {
+        if (storming && Math.random() < dt * 1.5) {
+          const side = Math.random() < 0.5 ? -1 : 1;
+          if (i === 0) Object.assign(c, { x: camX + side * rnd(6, 10), z: camZ - rnd(45, 70), h: Math.PI + side * rnd(0, 0.06), speed: rnd(6, 10), on: 1 });
+          else Object.assign(c, { x: camX + side * 34, z: camZ - rnd(30, 45), h: -side * Math.PI * 0.5 + rnd(-0.15, 0.15), speed: rnd(7, 11), on: 1 });
+        } else c.on = 0;
       }
-      c.z += c.speed * dt;
-      (u.uCar.value as THREE.Vector3[])[i].set(c.x, c.z, c.on * Math.min(1, s!.storm * 1.5) * (0.85 + 0.3 * f.bass));
+      c.x += Math.sin(c.h) * c.speed * dt;
+      c.z -= Math.cos(c.h) * c.speed * dt;
+      (u.uCar.value as THREE.Vector4[])[i].set(c.x, c.z, c.on * Math.min(1, s!.storm * 1.5) * (0.85 + 0.3 * f.bass), c.h);
     });
   },
   fragment: /* glsl */ `
@@ -298,7 +305,7 @@ uniform vec4 uJet[${NJ}];
 uniform vec2 uJetOn[${NJ}];
 uniform vec3 uArtCar;
 uniform vec4 uDevil[${ND}];
-uniform vec3 uCar[${NC}];
+uniform vec4 uCar[${NC}];
 uniform vec4 uPL[${NL}];
 uniform vec3 uPLC[${NL}];
 ${ART_LIB}
@@ -306,13 +313,17 @@ ${FLIGHT_GLSL}
 ${PLAYA_GLSL}
 ${FIRE_GLSL}
 
-// ---- the headlights of the vehicles in the storm: two lamps each, shining toward the camera (+z)
+// ---- the vehicles in the storm (x, z, on, heading): two headlights each at the front, dipped a little
+vec3 carFwd(int k) { float h = uCar[k].w; return vec3(sin(h), 0., -cos(h)); }
 vec3 lampPos(int i) {
-  vec3 c = uCar[i / 2];
-  return vec3(c.x + (mod(float(i), 2.) < .5 ? -.75 : .75), .95, c.y + 2.3);
+  vec4 c = uCar[i / 2];
+  vec3 f = carFwd(i / 2);
+  return vec3(c.x, .95, c.y) + f * 2.3 + vec3(-f.z, 0., f.x) * (mod(float(i), 2.) < .5 ? -.75 : .75);
 }
-const vec3 LAMP_D = vec3(0., -.0599, .9982);
+vec3 lampDir(int i) { return normalize(carFwd(i / 2) + vec3(0., -.06, 0.)); }
 const vec3 LAMP_C = vec3(1., .9, .72);
+/** A light's reach: falling as 1 / (1 + d²/r²), and gone by 3 r. */
+float reach(float d2, float r) { float w = max(1. - d2 / (9. * r * r), 0.); return w * w / (1. + d2 / (r * r)); }
 
 /** The light of the bikes, the fire and the headlights falling on the ground at p (normal n). */
 vec3 groundLights(vec3 p, vec3 n) {
@@ -321,14 +332,14 @@ vec3 groundLights(vec3 p, vec3 n) {
     vec3 d = uPL[i].xyz - p;
     float r = uPL[i].w;
     float d2 = dot(d, d);
-    c += uPLC[i] * max(dot(n, d) * inversesqrt(d2), 0.) / (1. + d2 / (r * r));
+    c += uPLC[i] * max(dot(n, d) * inversesqrt(d2), 0.) * reach(d2, r);
   }
   for (int i = 0; i < ${NC * 2}; i++) {
     float on = uCar[i / 2].z;
     if (on <= 0.) continue;
     vec3 w = p - lampPos(i);
     float d = length(w);
-    float cone = smoothstep(.9, .98, dot(w / d, LAMP_D));
+    float cone = smoothstep(.9, .98, dot(w / d, lampDir(i)));
     c += LAMP_C * on * 14. * cone * max(-dot(n, w / d), 0.) / (1. + d * d * .25);
   }
   return c;
@@ -340,7 +351,7 @@ vec3 dustLight(vec3 p, vec3 rd) {
   for (int i = 0; i < ${NL}; i++) {
     vec3 d = uPL[i].xyz - p;
     float r = uPL[i].w;
-    c += uPLC[i] * .6 / (1. + dot(d, d) / (r * r));
+    c += uPLC[i] * .6 * reach(dot(d, d), r);
   }
   for (int i = 0; i < ${NC * 2}; i++) {
     float on = uCar[i / 2].z;
@@ -348,7 +359,7 @@ vec3 dustLight(vec3 p, vec3 rd) {
     vec3 w = p - lampPos(i);
     float d = length(w);
     vec3 wd = w / d;
-    float cone = smoothstep(.9, .985, dot(wd, LAMP_D));
+    float cone = smoothstep(.9, .985, dot(wd, lampDir(i)));
     // the dust throws the light forward: brightest looking into the beam
     float g = .55, ct = dot(wd, -rd);
     float ph = (1. - g * g) / pow(1. + g * g - 2. * g * ct, 1.5);
@@ -410,7 +421,7 @@ vec4 stormO(vec3 ro, vec3 rd, float tmax) {
     float den = dustDensity(p);
     if (den > .002) {
       float a = 1. - exp(-den * dt);
-      L += T * a * alb * dustLight(p, rd);
+      L += T * a * alb * dustLight(p, rd) * max(1.2 - 2.4 * den, .5);
       T *= 1. - a;
       if (T < .02) break;
     }
@@ -456,15 +467,15 @@ vec4 devilsO(vec3 ro, vec3 rd, float tmax) {
       float r = .45 + .1 * y + .004 * y * y;
       float d = length(q) / r;
       vec2 qr = rot(uTime * 2.2 - y * .9) * q / r;
-      float n = textureLod(uCloudTex, vec3(qr.x * .5, y * .08 - uTime * .15, qr.y * .5) + float(k) * .3, 0.).r;
+      float n = textureLod(uCloudTex, vec3(qr.x * 1.1, y * .17 - uTime * .25, qr.y * 1.1) + float(k) * .3, 0.).r;
       float wall = exp(-pow(d - .8, 2.) * 4.) + .25 * exp(-d * d);
       float skirt = exp(-y * .9) * exp(-d * d * .2) * .9;
-      float den = (wall * smoothstep(.25, .75, n) * 1.6 * smoothstep(0., .6, y) * (1. - smoothstep(.5 * H, H, y)) + skirt * n) * dv.w * .4;
+      float den = (wall * smoothstep(.3, .7, n) * 1.5 * smoothstep(0., .6, y) * (1. - smoothstep(.4 * H, H, y)) + skirt * n) * dv.w * .28;
       if (den > .002) {
         float a = 1. - exp(-den * ds);
         // the side facing the dusk is warm, the rest moonlit
         float lit = .5 + .5 * dot(normalize(q + 1e-4), gDusk.xz);
-        vec3 lc = skyLight() * 1.2 + uPal1 * (1. - gNight) * lit * 1.4 + vec3(.6, .66, .9) * .25 * gNight * lit;
+        vec3 lc = skyLight() * 1.1 + uPal1 * (1. - gNight) * lit * 1.3 + vec3(.6, .66, .9) * .3 * gNight * (.5 + .5 * lit);
         L += T * a * alb * lc;
         T *= 1. - a;
       }
@@ -650,15 +661,16 @@ void main() {
 
   // ---- the vehicles in the storm: dark hulls behind their headlights
   for (int i = 0; i < ${NC}; i++) {
-    vec3 cr = uCar[i];
+    vec4 cr = uCar[i];
     if (cr.z <= 0.) continue;
-    vec3 c = vec3(cr.x, 1.1, cr.y);
-    vec3 m = 1. / rd;
-    vec3 n = m * (ro - c);
-    vec3 k = abs(m) * vec3(1.1, .9, 2.3);
-    vec3 t1 = -n - k, t2 = -n + k;
-    float tn = max(max(t1.x, t1.y), t1.z), tf = min(min(t2.x, t2.y), t2.z);
-    if (tn < tf && tf > 0. && tn < tHit) { col = uBase * .2 + skyLight() * .05; tHit = tn; }
+    vec3 f = carFwd(i), r = vec3(-f.z, 0., f.x);
+    vec3 lo = ro - vec3(cr.x, 1.1, cr.y);
+    float tn = boxT(vec3(dot(lo, r), lo.y, dot(lo, f)), vec3(dot(rd, r), rd.y, dot(rd, f)), vec3(0.), vec3(1.1, .9, 2.3));
+    if (tn < tHit) {
+      // a dark hull, rust and dust, catching a little of the light in the air
+      col = (vec3(.05, .035, .025) + dustLight(ro + rd * tn, -rd) * vec3(.09, .07, .05)) * (.8 + .2 * hash12(floor((ro.xz + rd.xz * tn) * 3.)));
+      tHit = tn;
+    }
   }
 
   vec4 dv = devilsO(ro, rd, tHit);
@@ -683,7 +695,14 @@ void main() {
     float c2 = 2. * (1. - dot(rd, v / d));
     float s = max(gPix * 1.3, .13 / d);
     float tr = exp(-d * (.012 + .07 * gStorm));
-    col += LAMP_C * on * (30. * exp(-c2 / (s * s)) + .6 * exp(-sqrt(c2) * 18.)) * tr;
+    float facing = smoothstep(.1, .6, -dot(lampDir(i), v / d));
+    col += LAMP_C * on * (30. * exp(-c2 / (s * s)) + .6 * exp(-sqrt(c2) * 18.)) * tr * facing;
+    // the tail light behind it, red
+    vec3 vt = lampPos(i) - carFwd(i / 2) * 4.6 - ro;
+    float dt2 = length(vt);
+    float ct2 = 2. * (1. - dot(rd, vt / dt2));
+    float st = max(gPix * 1.3, .08 / dt2);
+    col += vec3(1., .08, .04) * on * (8. * exp(-ct2 / (st * st)) + .2 * exp(-sqrt(ct2) * 25.)) * exp(-dt2 * (.012 + .07 * gStorm)) * smoothstep(.1, .6, dot(lampDir(i), vt / dt2));
   }
   gl_FragColor = vec4(hdrOut(col), depthOut(tFront));
 }
