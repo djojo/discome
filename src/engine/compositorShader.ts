@@ -238,6 +238,60 @@ vec3 transition(vec2 uv) {
     return mix(base, near.rgb * 1.01, near.a);
   }
 
+  if (uTransition == 11) {
+    // Dust gust: a wall of playa dust, streaked by the wind, sweeps in from the side and swallows A; it thins out from
+    // the same side on B (Tanit). The picture under the front is dragged along by the wind
+    float aspect = uRes.x / uRes.y;
+    vec2 q = (uv - 0.5) * vec2(aspect, 1.0);
+    float x = uv.x * aspect;
+    float edge = 0.18 * (cloudFbm(vec2(uv.y * 3.0, p * 2.0) + 7.0) - 0.5);
+    float f1 = mix(-0.3, aspect + 0.35, smoothstep(0.0, 0.55, p));
+    float f2 = mix(-0.4, aspect + 0.3, smoothstep(0.45, 1.0, p));
+    float into = 1.0 - smoothstep(f1 - 0.22, f1 + 0.04, x + edge);
+    float out_ = smoothstep(f2 - 0.45, f2 + 0.05, x - edge);
+    float cov = into * out_;
+    // streaks: noise stretched along the wind, rushing past; billows in the body of the wall
+    float streak = cloudFbm(vec2(q.x * 1.2 - p * 9.0, q.y * 16.0));
+    float billow = cloudFbm(q * vec2(1.6, 2.6) + vec2(-p * 4.0, 0.3));
+    float n = 0.55 * streak + 0.45 * billow;
+    vec3 dust = mix(vec3(0.56, 0.47, 0.38), vec3(0.95, 0.88, 0.76), smoothstep(0.25, 0.75, n));
+    // grains flying past in the thin edges of the wall
+    vec2 g = vec2(x * 90.0 - p * 260.0, uv.y * 140.0);
+    float grain = step(0.985, hash(floor(g))) * (1.0 - cov) * (into * (1.0 - into) * 4.0 + out_ * (1.0 - out_) * 4.0);
+    float drag = 0.04 * cov;
+    vec3 a = A(uv - vec2(drag, 0.0));
+    vec3 b = B(uv + vec2(drag * (1.0 - out_), 0.0));
+    vec3 base = mix(a, b, 1.0 - smoothstep(f2 + 0.02, f2 + 0.15, x));
+    float alpha = clamp(cov * (0.82 + 0.3 * n), 0.0, 1.0);
+    return mix(base, dust, alpha) + vec3(0.9, 0.82, 0.7) * grain * 0.6;
+  }
+
+  if (uTransition == 12) {
+    // Burn: A catches fire at the edges of the frame and burns inward, an ember rim ahead of a charred margin, and B
+    // lies under the ashes (Tanit)
+    float aspect = uRes.x / uRes.y;
+    vec2 q = (uv - 0.5) * vec2(aspect, 1.0);
+    float e = min(min(uv.x, 1.0 - uv.x) * aspect, min(uv.y, 1.0 - uv.y)) / 0.5;
+    float b = e + 0.55 * (cloudFbm(q * 3.2 + 11.0) - 0.48) + 0.12 * (vnoise2(q * 18.0) - 0.5);
+    float th = mix(-0.35, 1.25, p);
+    float d = b - th;
+    vec3 a = A(uv);
+    // the char: A browns, then blackens, just ahead of the fire
+    float scorch = 1.0 - smoothstep(0.0, 0.16, d);
+    a = mix(a, a * vec3(0.55, 0.38, 0.22), scorch * 0.7);
+    a = mix(a, vec3(0.03, 0.02, 0.015), 1.0 - smoothstep(0.0, 0.05, d));
+    vec3 col = mix(B(uv), a, smoothstep(-0.012, 0.0, d));
+    // the ember rim, flickering; the ashes just behind it still glow a little
+    float flick = 0.7 + 0.6 * vnoise2(q * 30.0 + vec2(0.0, uTime * 6.0));
+    float rim = exp(-abs(d) * 70.0) * flick;
+    float ash = exp(max(-d, 0.0) * -18.0) * step(d, 0.0) * 0.35;
+    col += vec3(1.0, 0.5, 0.14) * rim * 1.3 + vec3(1.0, 0.85, 0.55) * pow(rim, 3.0) * 0.8 + vec3(0.8, 0.25, 0.06) * ash;
+    // sparks lifted off the rim
+    vec2 sg = vec2(uv.x * 160.0, uv.y * 90.0 - uTime * 14.0);
+    float spark = step(0.992, hash(floor(sg))) * exp(-abs(d) * 14.0);
+    return col + vec3(1.0, 0.7, 0.3) * spark;
+  }
+
   float w = 1.0 - abs(p * 2.0 - 1.0);
   vec3 base = p < 0.5 ? A(uv) : B(uv);
   // Dip: A fades to black, B rises out of it (used between worlds)

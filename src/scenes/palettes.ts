@@ -36,6 +36,14 @@ export const PALETTES: Record<string, Palette> = {
   olympe: P("Olympe", "#4A505A", ["#F3F0EA", "#C3CEDA", "#E9CB8E"]),
   // the same paradise at dawn: a warmer white, a blush of rose in the sky, a deeper gold
   aube: P("Aube", "#55505A", ["#F6EEE6", "#E2CDCB", "#F0BE78"]),
+  // Tanit: the goddess's night over the playa, navy, a dusty rose at the horizon, cream dust, her gold
+  tanitNuit: P("Nuit de Tanit", "#0A1130", ["#F1E4CF", "#D59A98", "#E6B65A"]),
+  // the playa by day, in the dust: alkali white, beige, ochre
+  poussiere: P("Poussière", "#3B3129", ["#EFE7DA", "#D3BD99", "#B8763B"]),
+  // the burn: black, ember white, red, orange
+  brasier: P("Brasier", "#070302", ["#FFE4B5", "#C8261A", "#FF8526"]),
+  // the motel's neon at night: pale pink, pink, turquoise, mint
+  motel: P("Motel", "#0A0714", ["#FFE3F0", "#FF5FA2", "#3FD6E0", "#6BFFC4"]),
   mono: P("Noir & blanc", "#000000", ["#FFFFFF", "#9A9A9A"]),
   mercury: P("Mercure", "#07080B", ["#C9CDD3", "#3E6BFF", "#FF8A3D"]),
   signalRed: P("Rouge signal", "#050404", ["#FF2B1C", "#FF6A4D", "#FFE9E0"]),

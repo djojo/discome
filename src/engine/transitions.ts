@@ -11,6 +11,8 @@ export const TRANSITIONS = [
   { id: "dive", label: "Plongée dans la fissure" },
   { id: "screen", label: "Plongée dans l'écran" },
   { id: "clouds", label: "À travers les nuages" },
+  { id: "dust", label: "Rafale de poussière" },
+  { id: "burn", label: "Brûlure" },
 ] as const;
 
 export type TransitionId = (typeof TRANSITIONS)[number]["id"];
