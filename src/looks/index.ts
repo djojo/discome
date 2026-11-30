@@ -623,6 +623,15 @@ export const LOOKS: Look[] = [
       { id: "tanit-convoy", key: "poursuite", label: "La Poursuite", weight: 2, role: "drop", params: { palette: "tanitNuit", shot: "poursuite" }, vary: { palettes: ["tanitNuit", "poussiere"] } },
     ],
     // no background: the playa's night fills the frame
+    // the night's title written in the goddess's gold dust, in the camp's Didone, the sign of Tanit over it; on the drop
+    // its letters ignite and their embers rise
+    title: {
+      id: "tanit-goddess",
+      key: "titre",
+      label: "Titre",
+      role: "calm",
+      params: { palette: "tanitNuit", head: "titre", titleFont: "didone", titleRelief: "cut", titleDepth: 0.08, night: 0.8 },
+    },
     fx: { grain: 0.07, vignette: 0.3, bloom: 0.55, trails: 0.1, chroma: 0.06, saturation: 1.05, contrast: 1.06, accents: 0.6 },
     transitions: { calm: ["dust", "fade", "dust", "burn"], drop: ["flash", "punch"] },
     director: "club",

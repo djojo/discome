@@ -4,7 +4,7 @@ import { applyPalette, PALETTE_GLSL, paletteParam, paletteUniforms } from "../pa
 import { num } from "../utils";
 import { ART_LIB } from "./lib.glsl";
 import { Cadrage, type Framing } from "./camera";
-import { headUniforms, setHead } from "./heads";
+import { headParam, headUniforms, setHead, TITLE_HEAD } from "./heads";
 import { wantCloudNoise } from "./cloudnoise";
 import { PLAYA_GLSL } from "./playa.glsl";
 
@@ -37,7 +37,15 @@ const FRAMINGS: Framing[] = [
   // the build: in front, the sign drawing itself behind her
   { az: 0, el: -0.3, dist: 6.8, target: [0, -0.4, 0], focal: 1.3, weight: 2, tag: "sign" },
   { az: 0.2, el: -0.4, dist: 7.6, target: [0, -0.8, 0], focal: 1.3, weight: 2, tag: "sign" },
+  // the night's title, written in her dust, the sign of Tanit drawn over it
+  { az: 0, el: -0.12, dist: 4.8, target: [0, 0.6, 0], focal: 1.75, weight: 3, tag: "title" },
+  { az: 0.22, el: -0.22, dist: 5.2, target: [0, 0.55, 0], focal: 1.75, weight: 2, tag: "title" },
+  { az: -0.25, el: -0.05, dist: 4.6, target: [0, 0.6, 0], focal: 1.75, weight: 2, tag: "title" },
+  { az: 0.05, el: -0.35, dist: 7, target: [0, 0.3, 0], focal: 1.5, weight: 2, tag: "title" },
 ];
+/** Over the title, the sign of Tanit: smaller, its foot just above the letters. */
+const SIGN_TITLE_C = new THREE.Vector3(0, 1.31, -0.3);
+const SIGN_TITLE_S = 0.4;
 
 /** Where the grains lie on her surface: random points near it, drawn onto it along the gradient (computed once). */
 const HOME_FRAG = /* glsl */ `
@@ -45,6 +53,8 @@ precision highp float;
 uniform highp sampler3D uHeadTex;
 uniform vec3 uHeadMin;
 uniform vec3 uHeadSize;
+uniform float uHeadOn;
+uniform vec2 uHeadRelief;
 uniform float uSeed;
 vec3 hash33(vec3 p) {
   p = fract(p * vec3(.1031, .1030, .0973));
@@ -52,6 +62,13 @@ vec3 hash33(vec3 p) {
   return fract((p.xxy + p.yxx) * p.zyx);
 }
 float sd(vec3 p) {
+  if (uHeadOn > 1.5) {
+    vec2 uv = (p.xy - uHeadMin.xy) / uHeadSize.xy;
+    vec2 c = clamp(uv, 0., 1.);
+    float d = textureLod(uHeadTex, vec3(c, .5), 0.).r + length((uv - c) * uHeadSize.xy);
+    vec2 w = vec2(d + uHeadRelief.y, abs(p.z) - uHeadRelief.x + uHeadRelief.y);
+    return min(max(w.x, w.y), 0.) + length(max(w, 0.)) - uHeadRelief.y;
+  }
   vec3 uvw = (p - uHeadMin) / uHeadSize;
   vec3 c = clamp(uvw, 0., 1.);
   return textureLod(uHeadTex, c, 0.).r + length((uvw - c) * uHeadSize);
@@ -65,11 +82,13 @@ void main() {
   vec4 o = vec4(0.);
   // a point near the surface (uniform over its area), then onto it
   for (int k = 0; k < 28; k++) {
-    vec3 p = uHeadMin + hash33(vec3(id, float(k) * 7.31 + uSeed)) * uHeadSize;
+    vec3 r = hash33(vec3(id, float(k) * 7.31 + uSeed));
+    vec3 p = uHeadMin + r * uHeadSize;
+    if (uHeadOn > 1.5) p.z = (r.z * 2. - 1.) * (uHeadRelief.x + .06);
     if (abs(sd(p)) > .05) continue;
     for (int i = 0; i < 3; i++) p -= normalize(grad(p) + 1e-6) * sd(p);
     // not on the flat cut under the bust
-    if (abs(sd(p)) < .008 && p.y > uHeadMin.y + .04) {
+    if (abs(sd(p)) < .008 && (uHeadOn > 1.5 || p.y > uHeadMin.y + .04)) {
       o = vec4(p, 1.);
       break;
     }
@@ -87,6 +106,7 @@ uniform float uResY;
 uniform float uGain;
 uniform float uStorm;
 uniform float uStormT;
+uniform float uTitle;
 uniform vec3 uAccent;
 uniform vec3 uInk;
 uniform vec3 uPal1;
@@ -99,6 +119,14 @@ float hashU(uint x) {
  * she was, narrow at its foot, flaring at its top, faster near its axis; then it spirals back home (amount s).
  */
 vec3 stormed(vec3 home, float s, float h1, float h2, float h3) {
+  if (uTitle > .5) {
+    // the letters ignite, grain after grain: each rises as an ember, faster and wider as it climbs (a plume), then
+    // settles back home when the fire is over
+    float t = max(min(uStormT, 5.) - h1 * 2.6, 0.);
+    float up = (.25 + 1.6 * h3) * t * (1. + .3 * t);
+    vec3 drift = vec3(sin(t * 1.7 + h1 * 9.) * (.12 + .3 * up), up, cos(t * 1.3 + h2 * 7.) * (.08 + .2 * up));
+    return home + s * drift;
+  }
   float y = mix(${(-GROUND + 0.2).toFixed(2)}, 2.2, pow(h3, .8));
   float up = (y + ${GROUND.toFixed(2)}) / ${(GROUND + 2.2).toFixed(2)};
   float r = (.25 + 1.1 * up * up) * (.6 + .8 * h1);
@@ -125,6 +153,8 @@ uniform sampler2D uHome;
 uniform highp sampler3D uHeadTex;
 uniform vec3 uHeadMin;
 uniform vec3 uHeadSize;
+uniform float uHeadOn;
+uniform vec2 uHeadRelief;
 uniform highp sampler3D uCloudTex;
 uniform float uKickT;
 uniform vec3 uGustDir;
@@ -137,6 +167,13 @@ uniform vec3 uWindDir;
 ${GRAIN_GLSL}
 out vec3 vCol;
 float sd(vec3 p) {
+  if (uHeadOn > 1.5) {
+    vec2 uv = (p.xy - uHeadMin.xy) / uHeadSize.xy;
+    vec2 c = clamp(uv, 0., 1.);
+    float d = textureLod(uHeadTex, vec3(c, .5), 0.).r + length((uv - c) * uHeadSize.xy);
+    vec2 w = vec2(d + uHeadRelief.y, abs(p.z) - uHeadRelief.x + uHeadRelief.y);
+    return min(max(w.x, w.y), 0.) + length(max(w, 0.)) - uHeadRelief.y;
+  }
   vec3 uvw = (p - uHeadMin) / uHeadSize;
   vec3 c = clamp(uvw, 0., 1.);
   return textureLod(uHeadTex, c, 0.).r + length((uvw - c) * uHeadSize);
@@ -181,7 +218,7 @@ void main() {
   float lam = .35 + .65 * max(dot(n, uLight), 0.);
   float b = (.05 + .95 * smoothstep(-.2, .6, facing)) * lam * mix(1., .6, max(g, s));
   // the bust dissolves into dust toward its base
-  b *= mix(smoothstep(uHeadMin.y + .04, uHeadMin.y + .5, home.y), 1., s);
+  if (uHeadOn < 1.5) b *= mix(smoothstep(uHeadMin.y + .04, uHeadMin.y + .5, home.y), 1., s);
   float tw = .65 + .35 * sin(uTime * (1.5 + 4. * h3) + h1 * 60.);
   float glit = step(.972, fract(h4 * 7. + floor(uTime * 9.) * .1377)) * uHat * 3.;
   // the kick: a band of light rising through her
@@ -190,7 +227,11 @@ void main() {
   // a deep gold, paler on its glints
   vec3 gold = mix(uAccent * vec3(1., .82, .55), uInk, .2 * h2 + .3 * glit);
   vec2 sz = grainSize(p, .0046, 1.5 + 1.4 * big);
-  vCol = gold * b * (tw + glit + wave) * fade * uGain * mix(1., 1.8, big) * (1. + .6 * s) * sz.y;
+  // (the title's letters burn: their grains turn to embers, cooling and going out as they rise)
+  vec3 ember = mix(vec3(1., .22, .03), vec3(1., .55, .12), h2) * 1.5;
+  gold = mix(gold, ember, smoothstep(0., .3, s) * uTitle);
+  if (uTitle > .5) b *= mix(1., exp(-length(p - home) * .45), s);
+  vCol = gold * b * (tw + glit + wave) * fade * uGain * mix(1., 1.8, big) * (1. + mix(.6, .1, uTitle) * s) * sz.y;
   gl_PointSize = sz.x;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
 }
@@ -348,11 +389,12 @@ export const goddess: SceneGLDef = {
   kind: "webgl",
   energy: "calm",
   hdr: true,
-  heads: ["tanit"],
+  heads: (p) => (typeof p.head === "string" && p.head !== TITLE_HEAD ? [p.head] : ["tanit"]),
   description:
     "Tanit, colossale dans le ciel de nuit au-dessus de la playa, faite de grains de poussière d'or. Les rafales arrachent des voiles de poussière qu'elle reprend ; le kick fait monter une onde de lumière en elle. À la montée, le signe de Tanit se trace en or derrière elle ; au drop, elle éclate en tempête de poussière et se recompose.",
   params: [
     paletteParam("tanitNuit"),
+    headParam("tanit"),
     { type: "range", key: "night", label: "Nuit", min: 0, max: 1, step: 0.05, default: 0.65 },
     { type: "range", key: "wind", label: "Rafales", min: 0, max: 1.5, step: 0.05, default: 1 },
     { type: "range", key: "gain", label: "Éclat de l'or", min: 0.2, max: 3, step: 0.05, default: 1 },
@@ -369,6 +411,7 @@ export const goddess: SceneGLDef = {
       uGain: { value: 1 },
       uStorm: { value: 0 },
       uStormT: { value: 0 },
+      uTitle: { value: 0 },
       uAccent: pal.uAccent,
       uInk: pal.uInk,
       uPal1: pal.uPal1,
@@ -397,6 +440,7 @@ export const goddess: SceneGLDef = {
     homeScene.add(homeMesh);
     const flat = new THREE.Camera();
     let homeOf: THREE.Texture | null = null;
+    let wasTitle = false;
 
     // ---- the scene: the sky and the playa, then the grains on top
     const scene = new THREE.Scene();
@@ -502,9 +546,17 @@ export const goddess: SceneGLDef = {
         skyU.uNight.value = num(p.night, 0.65);
 
         // ---- her head: once its grid is there, her grains are laid on it (and she forms)
-        setHead(head, "tanit");
+        const title = p.head === TITLE_HEAD;
+        if (title !== wasTitle) {
+          wasTitle = title;
+          cadrage.reset(Math.random() * 100);
+          homeOf = null;
+        }
+        shared.uTitle.value = title ? 1 : 0;
+        setHead(head, typeof p.head === "string" ? p.head : "tanit", "", p);
         const tex = head.uHeadTex.value as THREE.Texture;
-        if (head.uHeadOn.value === 1 && tex !== homeOf) {
+        const on = head.uHeadOn.value as number;
+        if ((on === 1 || on === 2) && tex !== homeOf) {
           homeOf = tex;
           const prev = renderer.getRenderTarget();
           renderer.setRenderTarget(homeRT);
@@ -523,7 +575,7 @@ export const goddess: SceneGLDef = {
           const a = Math.atan2(windDir.z, windDir.x) + (Math.random() - 0.5) * 0.9;
           (grainU.uGustDir.value as THREE.Vector3).set(Math.cos(a), 0.15 * (Math.random() - 0.3), Math.sin(a)).normalize();
           grainU.uGustT.value = 0;
-          grainU.uGustStr.value = wind * (0.55 + 0.35 * Math.random() + 0.2 * build);
+          grainU.uGustStr.value = wind * (0.55 + 0.35 * Math.random() + 0.2 * build) * (title ? 0.5 : 1);
           grainU.uGustSeed.value = Math.random() * 10;
         }
         (grainU.uWindDir.value as THREE.Vector3).copy(windDir);
@@ -544,8 +596,16 @@ export const goddess: SceneGLDef = {
         shared.uStormT.value = Math.min(dropT, hold + bar * 3);
         skyU.uDust.value = 0.45 * storm;
 
-        // ---- the sign of Tanit: drawn through the build, whole on the drop, gone with the storm
-        if (f.section === "build") {
+        // ---- the sign of Tanit: drawn through the build, whole on the drop, gone with the storm; over the title, drawn
+        // as it appears and drawn again after each drop
+        (signU.uSignC.value as THREE.Vector3).copy(title ? SIGN_TITLE_C : SIGN_C);
+        signU.uSignS.value = title ? SIGN_TITLE_S : SIGN_S;
+        if (title) {
+          if (dropT < hold) reveal = 1;
+          else if (dropT < hold + bar * 3) reveal = 0;
+          else reveal = Math.min(1, reveal + dt / (bar * 4));
+          signOn = dropT < hold + bar * 3 ? Math.max(0, 1 - Math.max(0, dropT - hold) / (bar * 2)) : 1;
+        } else if (f.section === "build") {
           reveal = Math.max(reveal, Math.min(1, f.buildProgress * 1.1));
           signOn = Math.min(1, signOn + dt);
         } else if (f.section === "drop" || dropT < hold) {
@@ -561,9 +621,17 @@ export const goddess: SceneGLDef = {
         skyU.uGlow.value = (0.8 + 0.5 * f.beatPulse) * (grainU.uForm.value as number) * (1 - 0.5 * storm) + 0.6 * signOn;
 
         // ---- the camera: in front through the build (the sign), wide on the drop (the whirlwind)
-        if (f.section === "build" && signOn < 0.05) cadrage.request("sign");
+        if (!title && f.section === "build" && signOn < 0.05) cadrage.request("sign");
         cadrage.allow = (fr) =>
-          fr.tag === "drop" ? dropT < bar * 4 : fr.tag === "sign" ? f.section === "build" || f.section === "drop" : f.section !== "build";
+          title
+            ? fr.tag === "title"
+            : fr.tag === "title"
+              ? false
+              : fr.tag === "drop"
+                ? dropT < bar * 4
+                : fr.tag === "sign"
+                  ? f.section === "build" || f.section === "drop"
+                  : f.section !== "build";
         cadrage.update(f, dt);
         camera.position.copy(cadrage.pos);
         camera.lookAt(cadrage.target);
