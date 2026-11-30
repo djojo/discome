@@ -19,6 +19,7 @@ import { rose } from "./art/rose";
 import { organ } from "./art/organ";
 import { series } from "./art/series";
 import { cloudSea } from "./art/cloudsea";
+import { playa } from "./art/playa";
 import { timeHall } from "./art/timehall";
 import { assembly } from "./art/assembly";
 import { temple } from "./art/temple";
@@ -121,6 +122,8 @@ export const SCENES: SceneDef[] = [
   organ,
   series,
   cloudSea,
+  // Tanit
+  playa,
   timeHall,
   assembly,
   temple,

@@ -601,12 +601,28 @@ export const LOOKS: Look[] = [
     director: "club",
   },
   {
+    id: "tanit",
+    name: "Tanit",
+    description:
+      "La nuit de Tanit sur la playa : la poussière du désert, le feu, les art cars et les vélos lumineux, la déesse d'Ibiza dans les étoiles. Tout ce qui est construit brûle.",
+    swatch: ["#0A1130", "#D59A98", "#E6B65A"],
+    palettes: ["tanitNuit", "poussiere", "brasier", "motel"],
+    scenes: [
+      { id: "tanit-playa", key: "playa", label: "La Playa", weight: 3, role: "calm", params: { palette: "tanitNuit", night: 0.15 }, vary: { palettes: ["tanitNuit", "poussiere"] } },
+      { id: "tanit-playa", key: "tempete", label: "La Tempête", weight: 2, role: "arc", params: { palette: "tanitNuit", night: 0.8 }, vary: { palettes: ["tanitNuit", "poussiere"] } },
+    ],
+    // no background: the playa's night fills the frame
+    fx: { grain: 0.07, vignette: 0.3, bloom: 0.55, trails: 0.1, chroma: 0.06, saturation: 1.05, contrast: 1.06, accents: 0.6 },
+    transitions: { calm: ["dust", "fade", "dust", "burn"], drop: ["flash", "punch"] },
+    director: "club",
+  },
+  {
     id: "classique",
     name: "Classique",
     description: "Les premières scènes et leurs couleurs vives, hors rotation des mondes.",
     swatch: ["#ff3cac", "#a855f7", "#22d3ee"],
     palettes: ["acid", "neon", "sunset", "ocean", "ice", "fire", "chrome", "vhs"],
-    scenes: SCENES.filter((s) => !["porcelain", "metamorphosis", "faithful", "torrent", "panopticon", "collective", "warehouse", "downpour", "pilgrimage", "mercury-beads", "mercury-wave", "mercury-blend", "mercury-flow", "mercury-melt", "flesh-morph", "flesh-radiolaria", "flesh-jelly", "canyon-cactus", "canyon-spirit", "canyon-ancestors", "canyon-vision", "topo-head", "profile-head", "halftone-head", "mercury", "cathedral", "monolith", "canyon-gorge", "canyon-mesas", "arcane-architect", "arcane-nomad", "arcane-prism", "arcane-portal", "arcane-road", "grimoire", "flesh", "flesh-skin", "signal", "museum", "rose", "organ", "series", "olympe-sea", "olympe-time", "olympe-gods", "olympe-temple", "olympe-veil", "swirl", "myc-forest", "myc-grotto", "myc-giants", "myc-fall", "myc-maze", "myc-den", "myc-mirror", "myc-visions"].includes(s.id) && !s.id.startsWith("circuit-")).map((s) => ({ id: s.id, weight: 1 })),
+    scenes: SCENES.filter((s) => !["porcelain", "metamorphosis", "faithful", "torrent", "panopticon", "collective", "warehouse", "downpour", "pilgrimage", "mercury-beads", "mercury-wave", "mercury-blend", "mercury-flow", "mercury-melt", "flesh-morph", "flesh-radiolaria", "flesh-jelly", "canyon-cactus", "canyon-spirit", "canyon-ancestors", "canyon-vision", "topo-head", "profile-head", "halftone-head", "mercury", "cathedral", "monolith", "canyon-gorge", "canyon-mesas", "arcane-architect", "arcane-nomad", "arcane-prism", "arcane-portal", "arcane-road", "grimoire", "flesh", "flesh-skin", "signal", "museum", "rose", "organ", "series", "olympe-sea", "olympe-time", "olympe-gods", "olympe-temple", "olympe-veil", "swirl", "myc-forest", "myc-grotto", "myc-giants", "myc-fall", "myc-maze", "myc-den", "myc-mirror", "myc-visions"].includes(s.id) && !s.id.startsWith("circuit-") && !s.id.startsWith("tanit-")).map((s) => ({ id: s.id, weight: 1 })),
     fx: {},
     classic: true,
   },
@@ -717,7 +733,7 @@ export function pickShot(shots: Shot[], avoid: (string | null)[] = []): Shot | n
 
 /** The art-directed worlds that take turns when "Enchaîner les mondes" is on. */
 /** The rotation alternates nature and machine: the cut between two worlds says something on its own. */
-const ROTATION_ORDER = ["porcelaine", "canyon", "monolithe", "chair", "signal", "bestiaire", "mercure", "mycelium", "circuit", "arcanes", "cathedrale"];
+const ROTATION_ORDER = ["porcelaine", "canyon", "monolithe", "chair", "signal", "bestiaire", "mercure", "mycelium", "circuit", "tanit", "arcanes", "cathedrale"];
 export const ROTATION = [
   ...ROTATION_ORDER.filter((id) => LOOKS.some((l) => l.id === id && !l.classic)),
   ...LOOKS.filter((l) => !l.classic && !ROTATION_ORDER.includes(l.id)).map((l) => l.id),
