@@ -514,12 +514,12 @@ export const goddess: SceneGLDef = {
         }
         if (homeOf) grainU.uForm.value = Math.min(1, (grainU.uForm.value as number) + dt / (bar * 2));
 
-        // ---- the gusts: now and then, more often and harder through a build; none in the storm
+        // ---- the gusts: now and then; none through a build (her sign is drawing itself round her) nor in the storm
         const wind = num(p.wind, 1);
         grainU.uGustT.value = (grainU.uGustT.value as number) + dt;
         gustNext -= dt;
-        if (gustNext <= 0 && f.section !== "drop") {
-          gustNext = f.section === "build" ? 3 + Math.random() * 3 : 5 + Math.random() * 6;
+        if (gustNext <= 0 && f.section !== "drop" && f.section !== "build") {
+          gustNext = 5 + Math.random() * 6;
           const a = Math.atan2(windDir.z, windDir.x) + (Math.random() - 0.5) * 0.9;
           (grainU.uGustDir.value as THREE.Vector3).set(Math.cos(a), 0.15 * (Math.random() - 0.3), Math.sin(a)).normalize();
           grainU.uGustT.value = 0;

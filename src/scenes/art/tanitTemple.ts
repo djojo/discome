@@ -20,7 +20,7 @@ const FRAMINGS: Framing[] = [
   // low by its wall, its cut-outs glowing
   { az: -0.35, el: -0.3, dist: 24, target: [0, 9, 0], focal: 1.3, weight: 2 },
   // inside, among the candles, looking up at the lattice and the ring
-  { az: 0.2, el: -1.33, dist: 10.5, target: [0, 12, 0], focal: 1.1, weight: 2 },
+  { az: 0.2, el: -1.33, dist: 10.5, target: [0, 12, 0], focal: 1.1, weight: 2, tag: "inside" },
 ];
 
 type State = { seed: number; burnT: number; embers: Embers };
@@ -88,6 +88,9 @@ export const tanitTemple = defineShaderScene({
       u.uFire.value = 0;
     }
     s.embers.step(u, dt, 1.2, -0.4);
+    // not inside once it burns
+    const burning = s.burnT >= 0;
+    if (ctx.camera) ctx.camera.allow = (fr) => fr.tag !== "inside" || !burning;
     // the candles: still, a slow breath, a flicker on the hats
     u.uCandle.value = (0.9 + 0.1 * Math.sin(ctx.time * 0.5)) * (1 + 0.15 * f.onsetPulse) * (1 - 0.7 * (u.uFire.value as number));
   },
