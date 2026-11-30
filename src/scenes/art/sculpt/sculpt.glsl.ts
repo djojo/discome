@@ -421,13 +421,106 @@ float veil(vec3 p) {
   return smax(cloth, edge, .03);
 }
 
+// ---------------------------------------------------------------- Tanit (Punic ornaments, laid on Hera's bust)
+
+/** A flat disc of radius r and half thickness t, centred at c, facing n. */
+float discAt(vec3 p, vec3 c, vec3 n, float r, float t) {
+  vec3 q = p - c;
+  float h = dot(q, n);
+  vec2 w = vec2(length(q - n * h) - r, abs(h) - t);
+  return min(max(w.x, w.y), 0.) + length(max(w, 0.));
+}
+/** A crescent, horns up, in the plane facing n (rt: its right): outer radius r, the bite raised by o, half thick t. */
+float crescentAt(vec3 p, vec3 c, vec3 rt, vec3 n, float r, float o, float t) {
+  vec3 q = p - c;
+  vec2 u = vec2(dot(q, rt), dot(q, cross(n, rt)));
+  float d2 = max(length(u) - r, r * .92 - length(u - vec2(0., o)));
+  vec2 w = vec2(d2, abs(dot(q, n)) - t);
+  return min(max(w.x, w.y), 0.) + length(max(w, 0.));
+}
+
+/**
+ * Tanit's emblem above her head: a disc held in an upturned crescent (the moon cradling the sun), on a short stem
+ * rising out of the hair behind the stephane.
+ */
+float tanitCrown(vec3 p) {
+  const vec3 C = vec3(0., 1.06, .02);
+  float cr = crescentAt(p, C, vec3(1., 0., 0.), vec3(0., 0., 1.), .31, .17, .03) - .01;
+  float dc = discAt(p, C + vec3(0., .15, 0.), vec3(0., 0., 1.), .125, .02) - .009;
+  // the disc's rim and its boss
+  dc = min(dc, length(vec2(length((p - C - vec3(0., .15, 0.)).xy) - .125, p.z - C.z)) - .018);
+  dc = min(dc, length(p - C - vec3(0., .15, .025)) - .038);
+  float st = sdCone2(p, vec3(0., .66, .02), vec3(0., .8, .02), .06, .04);
+  return min(min(cr, dc), st);
+}
+
+/** The veil falling from behind the emblem down the back, the face and the front of the hair left bare. */
+float tanitVeil(vec3 p) {
+  float b = 10.;
+  for (int k = 0; k < 6; k++) {
+    vec3 h = vec3(p.x, max(p.y, .2 + .1 * float(k)), p.z);
+    b = smin(b, min(baseSoft(h), baseD(h) + .02), .12);
+  }
+  float below = max(.2 - p.y, 0.);
+  b += (.006 + .03 * below) * sin(atan(p.x, p.z) * 12.) - .1 * below;
+  float cloth = b - .06;
+  // its front edge, sloping back from the crown down behind the ears
+  float edge = (p.z + .12 - .5 * (p.y - .6)) / 1.12;
+  return smax(cloth, edge, .03);
+}
+
+/** A disc hanging from each ear, a small crescent hanging below it. */
+float tanitEarrings(vec3 p) {
+  vec3 q = vec3(abs(p.x), p.y, p.z);
+  const vec3 LOBE = vec3(.48, -.02, .09);
+  vec3 dn = normalize(vec3(.8, 0., .6));
+  vec3 rt = normalize(vec3(-.6, 0., .8));
+  float hook = sdCapsule(q, LOBE, LOBE + vec3(.02, -.08, 0.), .013);
+  float disc = discAt(q, LOBE + vec3(.025, -.18, 0.), dn, .085, .012) - .005;
+  disc = min(disc, length(q - LOBE - vec3(.025, -.18, 0.) - dn * .016) - .026);
+  float cr = crescentAt(q, LOBE + vec3(.025, -.305, 0.), rt, dn, .045, .028, .009) - .004;
+  return min(min(hook, disc), cr);
+}
+
+/**
+ * Three collars of beads round the neck, below the jaw, each a little lower in front, lying just off the skin (where
+ * the bust's surface meets the collar's plane); the lowest hung with discs and crescents in turn.
+ */
+float tanitNecklaces(vec3 p) {
+  float b = baseD(p);
+  float a = atan(p.x, p.z);
+  // only round the neck (not on the hair at the nape), and under the jaw
+  float clip = max(length(p.xz - vec2(0., -.02)) - .42, p.y + .42);
+  float d = 10.;
+  for (int k = 0; k < 3; k++) {
+    float fk = float(k);
+    float pl = (p.y + .47 + .05 * fk + .1 * p.z) * .995;
+    float sh = b - .016 - .007 * fk;
+    float bead = .012 + .006 * (.5 + .5 * cos(a * (44. - 8. * fk)));
+    d = min(d, length(vec2(sh, pl)) - bead);
+  }
+  // the pendants: seven in front, hanging below the lowest collar
+  const float W = .28;
+  float ai = clamp(floor(a / W + .5), -3., 3.);
+  float pl2 = (p.y + .57 + .1 * p.z) * .995;
+  vec2 u = vec2((a - ai * W) * .3, pl2 + .05);
+  float shape = mod(ai, 2.) < .5 ? length(u) - .026 : max(length(u) - .03, .026 - length(u - vec2(0., .02)));
+  float pend = max(shape, abs(b - .022) - .007);
+  d = min(d, pend);
+  return max(d, clip);
+}
+
+float tanit(vec3 p) {
+  return min(min(tanitCrown(p), tanitVeil(p)), min(tanitEarrings(p), tanitNecklaces(p)));
+}
+
 /**
  * A bust of the library (uBaseOn) wearing a headdress (uWear): a wreath, a diadem or a helmet along the ring traced
- * round it, a veil on its surface.
+ * round it, a veil on its surface, Tanit's ornaments.
  */
 float wornHead(vec3 p) {
   float d = baseD(p);
-  float w = uWear == 4 ? veil(p) : uWear == 3 ? helmet(p) : uWear == 2 ? diadem(p) : wreath(p, float(uWear));
+  float w = uWear == 5 ? tanit(p) : uWear == 4 ? veil(p) : uWear == 3 ? helmet(p) : uWear == 2 ? diadem(p) : wreath(p, float(uWear));
   return min(d, w);
 }
 

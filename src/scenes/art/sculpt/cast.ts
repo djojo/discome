@@ -7,7 +7,7 @@ import * as THREE from "three";
 
 const KIND = { cobra: 0, panthere: 1, ours: 2, cerf: 3, elephant: 4, tragedie: 5, comedie: 6, porte: 7 };
 /** The headdresses laid on a bust (sculpt.glsl.ts, wornHead). */
-const WEAR = { laurier: 0, lierre: 1, diademe: 2, casque: 3, voile: 4 };
+const WEAR = { laurier: 0, lierre: 1, diademe: 2, casque: 3, voile: 4, tanit: 5 };
 
 /**
  * The ring round a bust a wreath, a diadem or a helmet follows: its height over the brow (in the head's frame), how
@@ -76,4 +76,7 @@ export const RECIPES: Record<string, Recipe> = {
   vestale: worn("romaine", "voile"),
   dionysos: worn("memnon", "lierre", { y: 0.5, drop: 0.14, out: 0.015 }),
   silene: worn("socrate", "lierre", { y: 0.5, drop: 0.16, out: 0.015 }),
+  // Tanit, the Punic goddess of Ibiza, on Hera's bust: the disc in the crescent above her head (a taller box), the
+  // veil behind, disc earrings, three strands of beads hung with discs and crescents
+  tanit: worn("hera", "tanit", undefined, 1.5),
 };

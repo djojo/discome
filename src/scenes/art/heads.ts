@@ -65,6 +65,7 @@ export const HEADS = [
   { id: "vestale", label: "La Vestale", family: "archetype", licence: "domaine-public", kind: "code" },
   { id: "dionysos", label: "Dionysos", family: "archetype", licence: "domaine-public", kind: "code" },
   { id: "silene", label: "Silène", family: "archetype", licence: "domaine-public", kind: "code" },
+  { id: "tanit", label: "Tanit", family: "archetype", licence: "domaine-public", kind: "code" },
   { id: "tigre", label: "Tigre", family: "animal", licence: "personnel", kind: "file" },
   { id: "loup", label: "Loup", family: "animal", licence: "personnel", kind: "file" },
   { id: "faucon", label: "Faucon", family: "animal", licence: "personnel", kind: "file" },
