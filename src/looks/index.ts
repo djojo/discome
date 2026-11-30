@@ -621,6 +621,8 @@ export const LOOKS: Look[] = [
       { id: "tanit-wheels", key: "roues", label: "Les Roues", weight: 3, role: "build", params: { palette: "tanitNuit" }, vary: { palettes: ["tanitNuit"] } },
       { id: "tanit-convoy", key: "convoi", label: "Le Convoi", weight: 3, role: "drop", params: { palette: "tanitNuit", shot: "convoi" }, vary: { palettes: ["tanitNuit", "poussiere"] } },
       { id: "tanit-convoy", key: "poursuite", label: "La Poursuite", weight: 2, role: "drop", params: { palette: "tanitNuit", shot: "poursuite" }, vary: { palettes: ["tanitNuit", "poussiere"] } },
+      { id: "tanit-motel", key: "motel", label: "Le Motel", weight: 3, role: "after", params: { palette: "motel" }, vary: { palettes: ["motel"] } },
+      { id: "tanit-motel", key: "motel-nuit", label: "Le Motel, la nuit", weight: 2, role: "calm", params: { palette: "motel" }, vary: { palettes: ["motel"] } },
     ],
     // no background: the playa's night fills the frame
     // the night's title written in the goddess's gold dust, in the camp's Didone, the sign of Tanit over it; on the drop
