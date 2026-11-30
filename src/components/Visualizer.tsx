@@ -9,6 +9,7 @@ import type { Section } from "@/lib/audio/MusicAnalyzer";
 import { ControlPanel, SOURCE_LABELS } from "./ControlPanel";
 import { YouTubePlayer } from "./YouTubePlayer";
 import { YOUTUBE_SET } from "@/lib/audio/youtube";
+import { applyShare, describeShare, keepShare, parseShare, type ShareMode } from "./share";
 import {
   activeWorlds,
   allLooks,
@@ -84,9 +85,20 @@ function worldOrder(s: Settings) {
 /** Scene behind a plan key (or a plain scene id). */
 const sceneOf = (s: Settings, key: string) => sceneForKey(key, allLooks(s)) ?? sceneById(key);
 
+/** The start screen's sources (the YouTube set has its own wide card). */
+const START_SOURCES: Record<Exclude<SourceKind, "youtube">, { title: string; hint: string }> = {
+  mic: { title: "Micro / entrée audio", hint: "Carte son, line-in, micro" },
+  tab: { title: "Son d'un onglet", hint: "Spotify web, YouTube… (Chrome)" },
+  file: { title: "Fichier audio", hint: "MP3, WAV… ou glisse-le ici" },
+  demo: { title: "Démo", hint: "Boucle techno générée en direct" },
+};
+
 export default function Visualizer() {
   const [engine] = useState(() => new AudioEngine());
-  const [settings, setSettings] = useState<Settings>(loadSettings);
+  // A shared link (?mondes=tanit…): its mode for this visit; nothing is saved until the visitor keeps it
+  const [share] = useState<ShareMode | null>(() => parseShare(window.location.search));
+  const [fromLink, setFromLink] = useState(() => share !== null);
+  const [settings, setSettings] = useState<Settings>(() => (share ? applyShare(loadSettings(), share) : loadSettings()));
   const [source, setSource] = useState<SourceKind | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -123,8 +135,27 @@ export default function Visualizer() {
     settingsRef.current = settings;
     engine.setSensitivity(settings.sensitivity);
     setBrandContent(settings.brand);
-    saveSettings(settings);
-  }, [settings, engine]);
+    if (!fromLink) saveSettings(settings);
+  }, [settings, engine, fromLink]);
+
+  /** Out of a shared link's mode: the address loses its query (a reload no longer brings the link back). */
+  const plainAddress = () => window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+  /** « Garder ces réglages »: the link's mode taken into one's own settings, saved from now on. */
+  const keepShared = useCallback(() => {
+    if (!share) return;
+    setSettings((cur) => {
+      const kept = keepShare(loadSettings(), share);
+      return kept.lookId === cur.lookId ? { ...kept, sceneId: cur.sceneId } : kept;
+    });
+    setFromLink(false);
+    plainAddress();
+  }, [share]);
+  /** « Revenir à mes réglages »: one's own saved settings back. */
+  const leaveShared = useCallback(() => {
+    setSettings(loadSettings());
+    setFromLink(false);
+    plainAddress();
+  }, []);
 
   /** Show the night's title now, in the world on screen. */
   const showTitle = useCallback(() => {
@@ -635,6 +666,24 @@ export default function Visualizer() {
 
   const uiVisible = !uiHidden && !(idle && source);
 
+  // The start screen: a shared link's source first; its screen mode goes full screen on that first click (a gesture,
+  // which browsers require) and hides the interface once the music plays
+  const sharedSource = fromLink ? (share?.source ?? null) : null;
+  const startOrder: SourceKind[] = (() => {
+    const all: SourceKind[] = ["mic", "tab", "file", "demo", "youtube"];
+    return sharedSource ? [sharedSource, ...all.filter((k) => k !== sharedSource)] : all;
+  })();
+  const smallCards = startOrder.filter((k) => k !== "youtube" && k !== sharedSource);
+  const begin = async (kind: SourceKind) => {
+    const screen = fromLink && !!share?.screen;
+    if (screen) void document.documentElement.requestFullscreen?.()?.catch(() => {});
+    await startSource(kind);
+    if (screen && engine.kind === kind) {
+      setPanelOpen(false);
+      setUiHidden(true);
+    }
+  };
+
   // ---------------------------------------------------------------- render
   return (
     <div
@@ -661,39 +710,45 @@ export default function Visualizer() {
           <div className="start-card">
             <h1 className="logo logo-big">Discome</h1>
             <p className="tagline">Visualiseur audio psychédélique. Choisis ce qui fait danser l&apos;écran :</p>
+            {fromLink && share && (
+              <p className="share-note">
+                <strong>Mode partagé</strong> · {describeShare(share)}
+              </p>
+            )}
             <div className="start-grid">
-              <button className="start-btn" disabled={busy} onClick={() => startSource("mic")}>
-                <strong>Micro / entrée audio</strong>
-                <span>Carte son, line-in, micro</span>
-              </button>
-              <button className="start-btn" disabled={busy} onClick={() => startSource("tab")}>
-                <strong>Son d&apos;un onglet</strong>
-                <span>Spotify web, YouTube… (Chrome)</span>
-              </button>
-              <button className="start-btn" disabled={busy} onClick={() => startSource("file")}>
-                <strong>Fichier audio</strong>
-                <span>MP3, WAV… ou glisse-le ici</span>
-              </button>
-              <button className="start-btn start-btn-accent" disabled={busy} onClick={() => startSource("demo")}>
-                <strong>Démo</strong>
-                <span>Boucle techno générée en direct</span>
-              </button>
-              <button
-                className="start-btn start-btn-play"
-                disabled={busy}
-                onClick={() => startSource("youtube")}
-                aria-label={`Lire ${YOUTUBE_SET.title} sur YouTube`}
-              >
-                <span className="play-icon" aria-hidden>
-                  <svg width="18" height="20" viewBox="0 0 18 20">
-                    <path d="M0 0 L18 10 L0 20 Z" fill="currentColor" />
-                  </svg>
-                </span>
-                <span className="play-text">
-                  <strong>{YOUTUBE_SET.title}</strong>
-                  <span>Set YouTube · Chrome te demande de partager cet onglet pour en écouter le son</span>
-                </span>
-              </button>
+              {startOrder.map((k) => {
+                const featured = k === sharedSource;
+                const accent = featured || (!sharedSource && k === "demo");
+                // (an odd one out among the small cards, once the link's source has gone first: the whole width)
+                const wide = !featured && k === smallCards[smallCards.length - 1] && smallCards.length % 2 === 1;
+                const cls = `start-btn${accent ? " start-btn-accent" : ""}${featured ? " start-btn-shared" : ""}${wide ? " start-btn-wide" : ""}`;
+                if (k === "youtube")
+                  return (
+                    <button
+                      key={k}
+                      className={`${cls} start-btn-play`}
+                      disabled={busy}
+                      onClick={() => void begin("youtube")}
+                      aria-label={`Lire ${YOUTUBE_SET.title} sur YouTube`}
+                    >
+                      <span className="play-icon" aria-hidden>
+                        <svg width="18" height="20" viewBox="0 0 18 20">
+                          <path d="M0 0 L18 10 L0 20 Z" fill="currentColor" />
+                        </svg>
+                      </span>
+                      <span className="play-text">
+                        <strong>{YOUTUBE_SET.title}</strong>
+                        <span>Set YouTube · Chrome te demande de partager cet onglet pour en écouter le son</span>
+                      </span>
+                    </button>
+                  );
+                return (
+                  <button key={k} className={cls} disabled={busy} onClick={() => void begin(k)}>
+                    <strong>{START_SOURCES[k].title}</strong>
+                    <span>{START_SOURCES[k].hint}</span>
+                  </button>
+                );
+              })}
             </div>
             <details className="start-brand" open={settings.brand.mode === "title" || settings.brand.mode === "logo"}>
               <summary>Ta soirée : son nom ou ton logo, dans chaque monde</summary>
@@ -776,6 +831,9 @@ export default function Visualizer() {
                 onShowTitle={showTitle}
                 onError={setError}
                 onResetFx={() => setSettings((s) => ({ ...s, fx: applyLook(s, findLook(s)).fx }))}
+                shared={fromLink && share ? describeShare(share) : null}
+                onKeepShared={keepShared}
+                onLeaveShared={leaveShared}
               />
             </aside>
           )}

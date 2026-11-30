@@ -1072,3 +1072,66 @@ kbd {
 .start-brand[open] summary {
   margin-bottom: 10px;
 }
+
+/* ------------------------------------------------------------------ a shared mode (a link) */
+
+.share-note {
+  margin: -12px auto 20px;
+  max-width: 520px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.share-note strong {
+  color: var(--text);
+}
+
+/* the source the link offers: first, the whole width (and an odd one out among the others too) */
+.start-btn-shared,
+.start-btn-wide {
+  grid-column: 1 / -1;
+}
+
+.shared-banner h2 {
+  color: var(--accent);
+}
+
+.shared-banner .action-row {
+  margin-bottom: 0;
+}
+
+.share-details {
+  margin-top: 14px;
+}
+
+.share-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.share-details[open] summary {
+  margin-bottom: 10px;
+}
+
+.share-what {
+  margin: 0 0 12px;
+  color: var(--text);
+}
+
+.share-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.share-row .text-input {
+  min-width: 0;
+  font-family: var(--font-geist-mono), monospace;
+}
+
+.share-warn {
+  color: #fbbf24;
+}

@@ -20,6 +20,7 @@ import {
 import { lookBackgrounds, shownPlans, type Plan } from "@/looks";
 import { brandOn, type Brand } from "@/brand/brand";
 import { BrandSettings } from "./BrandSettings";
+import ShareSettings from "./ShareSettings";
 
 export const SOURCE_LABELS: Record<SourceKind, string> = {
   mic: "Micro / entrée",
@@ -54,6 +55,12 @@ interface Props {
   onBrand: (patch: Partial<Brand>) => void;
   onShowTitle: () => void;
   onError: (message: string) => void;
+  /** Opened through a shared link: what its mode is (nothing is saved meanwhile); null otherwise. */
+  shared: string | null;
+  /** Keep the link's mode as one's own settings. */
+  onKeepShared: () => void;
+  /** Back to one's own saved settings. */
+  onLeaveShared: () => void;
 }
 
 function SceneButton({
@@ -116,6 +123,9 @@ export function ControlPanel({
   onBrand,
   onShowTitle,
   onError,
+  shared,
+  onKeepShared,
+  onLeaveShared,
 }: Props) {
   const mode = DIRECTOR_MODES.find((m) => m.id === settings.director) ?? DIRECTOR_MODES[0];
   const plans = shownPlans(findLook(settings), brandOn(settings.brand));
@@ -125,6 +135,20 @@ export function ControlPanel({
     .filter(Boolean);
   return (
     <div className="panel-inner">
+      {shared && (
+        <section className="shared-banner">
+          <h2>Mode partagé</h2>
+          <p className="hint">{shared}. Ces réglages viennent d&apos;un lien et ne sont pas enregistrés.</p>
+          <div className="action-row">
+            <button className="chip chip-center" onClick={onKeepShared}>
+              Garder ces réglages
+            </button>
+            <button className="chip chip-center" onClick={onLeaveShared}>
+              Revenir à mes réglages
+            </button>
+          </div>
+        </section>
+      )}
       <section>
         <h2>Source audio</h2>
         <div className="source-grid">
@@ -225,6 +249,7 @@ export function ControlPanel({
             </select>
           </label>
         )}
+        <ShareSettings settings={settings} source={source} onError={onError} />
       </section>
 
       <section>
