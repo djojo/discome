@@ -25,7 +25,7 @@ import { effigy } from "./art/effigy";
 import { tanitTemple } from "./art/tanitTemple";
 import { pulpo } from "./art/pulpo";
 import { wheels } from "./art/wheels";
-import { convoy } from "./art/convoy";
+import { parade } from "./art/parade";
 import { motel } from "./art/motel";
 import { fireDancers } from "./art/fireDancers";
 import { island } from "./art/island";
@@ -138,7 +138,7 @@ export const SCENES: SceneDef[] = [
   tanitTemple,
   pulpo,
   wheels,
-  convoy,
+  parade,
   motel,
   fireDancers,
   island,

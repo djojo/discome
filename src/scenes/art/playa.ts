@@ -10,13 +10,17 @@ import { FIRE_GLSL } from "./fire.glsl";
 import { Embers, emberUniforms, Jet, Wind } from "./tanit";
 import { DustFigures } from "./dust/figures";
 import { GEAR, riderPose, wheelCentres } from "./dust/rider";
+import { ArtCars, CAR_COLORS, CAR_JETS, GALION } from "./artcars";
 
-/** Bikes crossing at once, flame cannons on the art car, dust devils, vehicles out of the storm, point lights. */
+/**
+ * Bikes crossing at once, flame cannons on the art car (the galleon's three masts), dust devils, vehicles out of the
+ * storm, point lights (the bikes', the cannons' fire, the galleon's glow).
+ */
 const NB = 5;
 const NJ = 3;
 const ND = 3;
 const NC = 2;
-const NL = NB + 1;
+const NL = NB + 2;
 
 /** The LED colours of the bikes and the far art (linear light). */
 const LED: [number, number, number][] = [
@@ -60,7 +64,7 @@ type State = {
 };
 const states = new WeakMap<object, State>();
 /** The riders of dust (over the shader), and the camera they are drawn with. */
-const dusts = new WeakMap<object, { figs: DustFigures; view: FlightView; ro: THREE.Vector3; fwd: THREE.Vector3 }>();
+const dusts = new WeakMap<object, { figs: DustFigures; car: ArtCars; view: FlightView; ro: THREE.Vector3; fwd: THREE.Vector3 }>();
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
@@ -151,7 +155,6 @@ export const playa = defineShaderScene({
     uBikeF: { value: Array.from({ length: NB }, () => new THREE.Vector3()) },
     uJet: { value: Array.from({ length: NJ }, () => new THREE.Vector4(0, 0, 0, 99)) },
     uJetOn: { value: Array.from({ length: NJ }, () => new THREE.Vector2(0.3, 6)) },
-    uArtCar: { value: new THREE.Vector3() },
     uDevil: { value: Array.from({ length: ND }, () => new THREE.Vector4()) },
     uCar: { value: Array.from({ length: NC }, () => new THREE.Vector4()) },
     uPL: { value: Array.from({ length: NL }, () => new THREE.Vector4(0, -100, 0, 1)) },
@@ -161,8 +164,18 @@ export const playa = defineShaderScene({
     const figs = new DustFigures(NB, 3000, u, { gain: 1, spacing: 0.024, skirt: false });
     // pale dust: the colours of the LEDs on it
     figs.uniforms.uPale.value = 0.75;
-    dusts.set(u, { figs, view: { pos: new THREE.Vector3(), target: new THREE.Vector3(), focal: 1.5, roll: 0 }, ro: new THREE.Vector3(), fwd: new THREE.Vector3() });
-    return { object: figs.object, dispose: () => figs.dispose() };
+    // the art car: the galleon of the parade (art/artcars.ts), its flame cannons on its mast tops
+    const car = new ArtCars([GALION], u);
+    dusts.set(u, { figs, car, view: { pos: new THREE.Vector3(), target: new THREE.Vector3(), focal: 1.5, roll: 0 }, ro: new THREE.Vector3(), fwd: new THREE.Vector3() });
+    const group = new THREE.Group();
+    group.add(car.object, figs.object);
+    return {
+      object: group,
+      dispose: () => {
+        figs.dispose();
+        car.dispose();
+      },
+    };
   },
   update(u, f, p, dt, ctx) {
     const now = performance.now() / 1000;
@@ -244,7 +257,22 @@ export const playa = defineShaderScene({
     s.carDist += (s.carSide * (storming ? 11 : s.carDistGoal) - s.carDist) * ce;
     s.carAhead += ((storming ? 22 : s.carAheadGoal) - s.carAhead) * ce;
     const carX = s.carDist, carZ = camZ - s.carAhead;
-    (u.uArtCar.value as THREE.Vector3).set(carX, 0, carZ);
+    // the galleon, its lights drowned in the storm (drawn in the camera's frame along the way: z less camZ)
+    const dust = dusts.get(u);
+    const carOn = 1 - 0.8 * (u.uStorm.value as number);
+    // (turned three-quarters toward us: its sails one beside the other, not stacked behind its stern)
+    let heading = Math.atan2(s.carAhead, -s.carDist);
+    if (heading > Math.PI / 2) heading -= Math.PI;
+    if (heading < -Math.PI / 2) heading += Math.PI;
+    heading *= 0.75;
+    if (dust) {
+      dust.car.place(0, carX, carZ - camZ, heading, carOn);
+      dust.car.motion(0, 0, 0);
+      dust.car.uniforms.uKickT.value = f.beat ? 0 : (dust.car.uniforms.uKickT.value as number) + dt;
+      dust.car.uniforms.uFlash.value = f.drop ? 1 : (dust.car.uniforms.uFlash.value as number) * Math.exp(-dt * 1.4);
+      dust.car.uniforms.uChase.value = 4 + 6 * build;
+      dust.car.uniforms.uHue.value = (dust.car.uniforms.uHue.value as number) + dt * (0.2 + 3 * f.onsetPulse);
+    }
     if (f.beat) s.beats++;
     const fireAll = f.drop;
     const fireOne =
@@ -258,13 +286,18 @@ export const playa = defineShaderScene({
       if (fireAll) j.fire(0.9, 14);
       else if (fireOne && (i === s!.beats % NJ || f.section === "drop")) j.fire(rnd(0.15, 0.35), rnd(5, 9));
       j.step(dt);
-      const jx = carX + (i - 1) * 1.6, jy = 3.9;
-      if (j.age < 0.02 + dt) s!.embers.spawn(jx, jy + j.h * 0.5, carZ, fireAll ? 6 : 3, 0.6, 3);
-      (u.uJet.value as THREE.Vector4[])[i].set(jx, jy, carZ, j.age);
+      const m = dust ? dust.car.world(0, CAR_JETS[GALION][i]) : CAR_JETS[GALION][i];
+      const jx = dust ? m[0] : carX + m[0], jy = m[1], jz = dust ? m[2] + camZ : carZ + m[2];
+      if (j.age < 0.02 + dt) s!.embers.spawn(jx, jy + j.h * 0.5, jz, fireAll ? 6 : 3, 0.6, 3);
+      (u.uJet.value as THREE.Vector4[])[i].set(jx, jy, jz, j.age);
       (u.uJetOn.value as THREE.Vector2[])[i].set(j.on, j.h);
     });
     const fl = Math.max(...s.jets.map((j) => j.light));
-    (u.uPL.value as THREE.Vector4[])[NB].set(carX, 6, carZ, 13);
+    (u.uPL.value as THREE.Vector4[])[NB].set(carX, 12, carZ, 14);
+    // the galleon's own glow on the crust
+    const gc = CAR_COLORS[GALION][0];
+    (u.uPL.value as THREE.Vector4[])[NB + 1].set(carX, 1.5, carZ, 6);
+    (u.uPLC.value as THREE.Vector3[])[NB + 1].set(gc[0] * carOn * 0.6, gc[1] * carOn * 0.6, gc[2] * carOn * 0.6);
     (u.uPLC.value as THREE.Vector3[])[NB].set(fl * 3.4, fl * 1.3, fl * 0.25);
     s.embers.step(u, dt, s.wind.x, s.wind.z);
 
@@ -301,7 +334,6 @@ export const playa = defineShaderScene({
 
     // ---- the riders of dust on the bikes (in the camera's frame along the way: z less camZ), lit by their wheels and
     // the art car's fire, outlined by the dusk and then the moon; the storm swallows them
-    const dust = dusts.get(u);
     if (dust) {
       const figs = dust.figs;
       s.bikes.forEach((b, i) => {
@@ -319,7 +351,7 @@ export const playa = defineShaderScene({
         const k = on * (0.8 + 0.4 * f.onsetPulse) * 2.4;
         wheelCentres(o, fw).forEach((w, j) => figs.light(i * 2 + j, w[0], w[1], w[2], 0.55, (c[0] * 0.7 + fc[0] * 0.3) * k, (c[1] * 0.7 + fc[1] * 0.3) * k, (c[2] * 0.7 + fc[2] * 0.3) * k));
       });
-      figs.light(NB * 2, carX, 6, carZ - camZ, 8, fl * 1.1, fl * 0.42, fl * 0.08);
+      figs.light(NB * 2, carX, 12, carZ - camZ, 10, fl * 1.1, fl * 0.42, fl * 0.08);
       figs.commit();
       const night = u.uNight.value as number;
       const pal1 = u.uPal1.value as THREE.Vector3;
@@ -350,7 +382,6 @@ uniform vec4 uBikeC[${NB}];
 uniform vec3 uBikeF[${NB}];
 uniform vec4 uJet[${NJ}];
 uniform vec2 uJetOn[${NJ}];
-uniform vec3 uArtCar;
 uniform vec4 uDevil[${ND}];
 uniform vec4 uCar[${NC}];
 uniform vec4 uPL[${NL}];
@@ -595,32 +626,6 @@ float boxT(vec3 ro, vec3 rd, vec3 c, vec3 hs) {
   return tn > tf || tf < 0. ? 1e5 : max(tn, 0.);
 }
 
-/** The art car under the flame cannons: a dark hull and a deck wound with strips of LED chasing along them. */
-vec4 artCarO(vec3 ro, vec3 rd, float tmax, out float tCar) {
-  tCar = 1e5;
-  vec3 c = uArtCar + vec3(0., 1.2, 0.);
-  float th = boxT(ro, rd, c, vec3(2., 1., 4.5));
-  float td = boxT(ro, rd, c + vec3(0., 1.6, -.5), vec3(1.5, .6, 2.6));
-  float tp = 1e5;
-  for (int j = 0; j < 3; j++) tp = min(tp, boxT(ro, rd, uArtCar + vec3((float(j) - 1.) * 1.6, 3.4, 0.), vec3(.12, .5, .12)));
-  float tn = min(min(th, td), tp);
-  if (tn > tmax || tn > 1e4) return vec4(0.);
-  tCar = tn;
-  vec3 p = ro + rd * tn - c;
-  // three strips round the hull, a chase of light along them
-  float px = tn * gPix;
-  float along = p.z + p.x;
-  float rows = 0.;
-  for (int j = 0; j < 4; j++) {
-    float y = -.85 + float(j) * .75;
-    rows += exp(-pow((p.y - y) / max(.05, px), 2.)) * (.55 + .45 * sin(along * 3. - uTime * 6. + float(j) * 2.));
-  }
-  if (tn == tp) rows = 0.;
-  vec3 col = uBase * .25 + skyLight() * .12;
-  col += mix(vec3(1., .45, .15), uAccent * 1.4, .5) * rows * 1.4 * (.8 + .5 * uBeat);
-  return vec4(col, 1.);
-}
-
 /** The rings of light standing far out on the playa, turning slowly, their LEDs chasing round. */
 vec3 ringsO(vec3 ro, vec3 rd, float tmax) {
   vec3 col = vec3(0.);
@@ -692,10 +697,7 @@ void main() {
   }
   col += ringsO(ro, rd, tHit);
 
-  // ---- the art car and its flames
-  float tCar;
-  vec4 car = artCarO(ro, rd, tHit, tCar);
-  if (tCar < tHit) { col = car.rgb; tHit = tCar; }
+  // ---- the art car's flames (the galleon itself is light, drawn over: art/artcars.ts)
   for (int j = 0; j < ${NJ}; j++) {
     vec4 fj = flameJet(ro, rd, uJet[j].xyz, uJet[j].w, uJetOn[j].x, uJetOn[j].y, float(j) * 7.3, tHit);
     col = col * fj.a + fj.rgb;
