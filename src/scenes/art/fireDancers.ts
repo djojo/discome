@@ -8,6 +8,8 @@ import { wantCloudNoise } from "./cloudnoise";
 import { PLAYA_GLSL } from "./playa.glsl";
 import { FIRE_GLSL } from "./fire.glsl";
 import { Embers, emberUniforms, Jet } from "./tanit";
+import { bend, DustFigures, type Pose, type V3 } from "./dust/figures";
+import { DustCrowd } from "./dust/crowd";
 
 /** The dancers, the most flames one of them carries, the points along each flame's trail. */
 const ND = 7;
@@ -22,7 +24,7 @@ const BIG = [[0, 1], [0], [2], [0]];
 
 /**
  * Framings round the circle (metres; the fire breather in its middle, the dancers round him 3-4.5 m out, one of them
- * always in front on +z at 3.6 m; the crowd standing in two rows at 12 and 12.9 m).
+ * always in front on +z at 3.6 m; the crowd of dust standing in two rows at 12 and 12.9 m).
  */
 const FRAMINGS: Framing[] = [
   // inside the crowd, at eye level
@@ -32,8 +34,8 @@ const FRAMINGS: Framing[] = [
   // close on the dancer in front
   { az: 0.35, el: 0.04, dist: 3.4, target: [0, 1.5, 3.6], focal: 1.55, weight: 2 },
   { az: -0.5, el: -0.05, dist: 3, target: [0, 1.7, 3.6], focal: 1.45, weight: 1 },
-  // from behind the crowd, a longer lens: their heads dark against the fire
-  { az: 1.2, el: 0.012, dist: 18, target: [0, 1.6, 0], focal: 1.8, weight: 2 },
+  // from the crowd's edge, a longer lens: the circle of fire, the crowd of dust behind it
+  { az: 1.2, el: 0.03, dist: 11.2, target: [0, 1.5, 0], focal: 1.85, weight: 2 },
   // high over the circle
   { az: -0.2, el: 0.38, dist: 14, target: [0, 0.8, 0], focal: 1.5, weight: 1 },
   // the drop: wide and low, the fire breather's ball over them
@@ -59,6 +61,7 @@ type State = {
   embers: Embers;
   jet: Jet;
   beats: number;
+  kickT: number;
   clock: number;
   lastPhase: number;
   bar4: number;
@@ -206,6 +209,53 @@ function reachHand(hand: number[], i: number, sx: number, sy: number) {
   }
 }
 
+/** The dust the dancers and the crowd are made of (one set per instance, drawn over the shader). */
+const dusts = new WeakMap<object, { figs: DustFigures; crowd: DustCrowd }>();
+const FIRE_LIGHT: V3 = [1, 0.52, 0.2];
+
+/**
+ * A dancer's body in the world, from its plane (origin o, right r: x across, y up, z toward the camera), its hands
+ * (plane), how it leans, how hard it bounces on the beat, its spin (skirt and hair fly out with it).
+ */
+function dancerPose(d: Dancer, o: [number, number], r: [number, number], hands: number[], lean: number, bounce: number, spin: number): Pose {
+  const P = (x: number, y: number, z = 0): V3 => [o[0] + r[0] * x - r[1] * z, y, o[1] + r[1] * x + r[0] * z];
+  const hip = P(lean * 0.3, 0.95 - bounce);
+  const sh: [number, number] = [lean, 1.42 - bounce * 0.7];
+  const head = P(sh[0] + lean * 0.35, sh[1] + 0.23);
+  const shoulderL = P(sh[0] - 0.18, sh[1] - 0.02), shoulderR = P(sh[0] + 0.18, sh[1] - 0.02);
+  const handL = P(hands[0], hands[1], 0.04), handR = P(hands[2], hands[3], 0.04);
+  const out = (side: number): V3 => [r[0] * side, -0.6, r[1] * side];
+  const fwd: V3 = [-r[1], 0.15, r[0]];
+  const hipL = P(lean * 0.3 - 0.085, 0.95 - bounce), hipR = P(lean * 0.3 + 0.085, 0.95 - bounce);
+  const footL = P(-0.16 - 0.06 * ((d.seed * 3.1) % 1), 0.05), footR = P(0.15 + 0.06 * ((d.seed * 5.3) % 1), 0.05);
+  const s = d.seed;
+  const skirt = d.kind !== BREATH && (s * 7.3) % 1 < 0.45 ? 0.3 + 0.13 * spin : 0;
+  const hs = (s * 11.7) % 1;
+  const hair =
+    d.kind === BREATH ? null : hs < 0.35 ? P(sh[0] + lean * 0.35 - 0.02, sh[1] + 0.36, -0.08) : hs < 0.6 ? P(sh[0] + 0.2 * Math.sin(d.th) * spin - 0.06, sh[1] + 0.02 + 0.08 * Math.cos(d.th) * spin, -0.12) : null;
+  return {
+    head,
+    neck: P(sh[0], sh[1] + 0.04),
+    chest: P(sh[0], sh[1]),
+    pelvis: hip,
+    shoulderL,
+    shoulderR,
+    elbowL: bend(shoulderL, handL, 0.3, out(-1)),
+    elbowR: bend(shoulderR, handR, 0.3, out(1)),
+    handL,
+    handR,
+    hipL,
+    hipR,
+    kneeL: bend(hipL, footL, 0.46, fwd),
+    kneeR: bend(hipR, footR, 0.46, fwd),
+    footL,
+    footR,
+    facing: [-r[1], 0, r[0]],
+    skirt,
+    hair,
+  };
+}
+
 const HA = [0, 0, 0, 0, 0, 0, 0, 0], HB = [0, 0, 0, 0, 0, 0, 0, 0];
 const NA = [0, 0, 0, 0], NB = [0, 0, 0, 0];
 
@@ -224,6 +274,29 @@ export const fireDancers = defineShaderScene({
   hdr: true,
   renderScale: 0.75,
   camera: { framings: FRAMINGS, glideBars: 3 },
+  // the dancers and the crowd, in dust lit by the fire
+  overlay: (u) => {
+    const figs = new DustFigures(ND, 5000, u, { gain: 1.1, spacing: 0.02 });
+    const crowd = new DustCrowd(
+      [
+        { radius: 12, spacing: 0.56 },
+        { radius: 12.9, spacing: 0.6 },
+      ],
+      700,
+      u,
+      { gain: 1, spacing: 0.032 },
+    );
+    const group = new THREE.Group();
+    group.add(crowd.object, figs.object);
+    dusts.set(u, { figs, crowd });
+    return {
+      object: group,
+      dispose: () => {
+        figs.dispose();
+        crowd.dispose();
+      },
+    };
+  },
   description:
     "Un cercle de danseurs de feu dans la nuit de la playa, autour d'un cracheur de feu, la foule debout dans le noir : poi, bâtons et cerceaux de feu, chaque flamme laissant sa traînée comme une pose longue. Les figures tournent sur le tempo, les étincelles volent au kick ; à la montée les danseurs s'allument un à un et accélèrent ; au drop, tous lancent leurs grandes figures et le cracheur souffle une boule de feu.",
   params: [paletteParam("tanitNuit"), { type: "range", key: "night", label: "Nuit", min: 0, max: 1, step: 0.05, default: 1 }],
@@ -262,7 +335,7 @@ export const fireDancers = defineShaderScene({
       }
       // who lights up first: the dancer in front, then the others in turn, the fire breather last
       const order = [1, ...[2, 3, 4, 5, 6].sort(() => Math.random() - 0.5), 0];
-      states.set(u, (s = { seed: u.uSeed.value as number, ds, order, embers: new Embers(), jet: new Jet(), beats: 0, clock: 0, lastPhase: f.beatPhase, bar4: -1, flare: 0, trail: 0.32, calmN: 3 }));
+      states.set(u, (s = { seed: u.uSeed.value as number, ds, order, embers: new Embers(), jet: new Jet(), beats: 0, kickT: 9, clock: 0, lastPhase: f.beatPhase, bar4: -1, flare: 0, trail: 0.32, calmN: 3 }));
     }
     u.uNight.value = num(p.night, 1);
     const bpm = f.bpm > 0 ? f.bpm : 120;
@@ -290,6 +363,8 @@ export const fireDancers = defineShaderScene({
     }
     s.flare = Math.max(0, s.flare - dt * 0.8);
     // ---- the kick: sparks off a few flames; through a drop the breather blows again every two bars
+    if (f.beat) s.kickT = 0;
+    s.kickT += dt;
     if (f.beat && !f.drop) {
       s.beats++;
       if (drop && s.beats % 8 === 0) s.jet.fire(0.45, 3);
@@ -326,6 +401,7 @@ export const fireDancers = defineShaderScene({
     const tr = u.uTr.value as THREE.Vector4[];
     const trb = u.uTrB.value as THREE.Vector4[];
     const hd = u.uHd.value as THREE.Vector4[];
+    const dust = dusts.get(u);
     let amb = 0;
     const litHeads: [number, number, number][] = [];
     s.ds.forEach((d, i) => {
@@ -380,6 +456,9 @@ export const fireDancers = defineShaderScene({
           reachHand(NB, 0, -0.18 + lean, 1.4);
           reachHand(NB, 2, 0.18 + lean, 1.4);
           dh[i].set(NB[0] + lean * 0.5, NB[1], NB[2] + lean * 0.5, NB[3]);
+          // its body of dust, holding its fire; it bounces on the beat once lit
+          const hands = [NB[0] + lean * 0.5, NB[1], NB[2] + lean * 0.5, NB[3]];
+          dust?.figs.pose(i, dancerPose(d, [ox, oz], [rx, rz], hands, lean, 0.035 * f.beatPulse * d.lit, d.lit * m));
         }
       }
       for (let h = 0; h < NH; h++) {
@@ -408,6 +487,28 @@ export const fireDancers = defineShaderScene({
     (u.uJetOn.value as THREE.Vector2).set(s.jet.on, s.jet.h);
     u.uJetL.value = s.jet.light;
     (u.uFire.value as THREE.Vector4).set(1, 1 + 0.4 * s.flare, s.flare, amb);
+    // ---- the light on the dust: each flame on the dancers near it, the breather's ball; the circle's glow on the crowd
+    if (dust) {
+      const { figs, crowd } = dust;
+      for (let k = 0; k < ND * NH; k++) {
+        const h = hd[k];
+        const I = h.w * 0.8;
+        figs.light(k, h.x, h.y, h.z, I > 0.002 ? 1.1 : 0, FIRE_LIGHT[0] * I, FIRE_LIGHT[1] * I, FIRE_LIGHT[2] * I);
+      }
+      const jl = s.jet.light * 6;
+      const jp = u.uJet.value as THREE.Vector4;
+      figs.light(ND * NH, jp.x, 3.2, jp.z, jl > 0.01 ? 3.5 : 0, jl, jl * 0.6, jl * 0.25);
+      figs.uniforms.uKickT.value = s.kickT;
+      figs.commit();
+      const glow = 0.12 * amb + 4 * s.jet.light;
+      crowd.light(0, 0, 1.6, 0, 9, glow, glow * 0.55, glow * 0.22);
+      crowd.uniforms.uKickT.value = s.kickT;
+      crowd.uniforms.uCheer.value = drop ? 1 : 0.15 + 0.6 * build;
+      for (const un of [figs.uniforms, crowd.uniforms]) {
+        (un.uMoonD.value as THREE.Vector3).set(0.45, 0.32, -1).normalize();
+        (un.uWindV.value as THREE.Vector3).set(0.5, 0, 0.35);
+      }
+    }
   },
   fragment: /* glsl */ `
 #define DN ${ND}
@@ -434,50 +535,6 @@ float reach(float d2, float r) { float w = max(1. - d2 / (9. * r * r), 0.); retu
 float sdSeg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.)); }
 /** A point of a flame's trail (in its dancer's plane). */
 vec2 trP(int idx) { vec4 v = uTr[idx >> 1]; return (idx & 1) == 0 ? v.xy : v.zw; }
-
-/** The elbow between a shoulder and a hand (upper arm and forearm .3 m each), bent outward and down. */
-vec2 elbowAt(vec2 s, vec2 h, float side) {
-  vec2 d = h - s;
-  float L = length(d);
-  float k = sqrt(max(.09 - L * L * .25, 0.));
-  vec2 n = vec2(-d.y, d.x) / max(L, 1e-3);
-  if (dot(n, vec2(side, -.6)) < 0.) n = -n;
-  return (s + h) * .5 + n * k;
-}
-
-/** A dancer's body in its plane (x across, y up from its feet): legs, a skirt for some, the torso, the head, the arms. */
-float bodyD(vec2 q, int i) {
-  vec4 db = uDb[i];
-  float lean = db.w, s = db.z;
-  vec2 hip = vec2(lean * .3, .95);
-  vec2 sh = vec2(lean, 1.42);
-  vec2 hd = sh + vec2(lean * .35, .23);
-  vec2 fL = vec2(-.16 - .06 * fract(s * 3.1), .05), fR = vec2(.15 + .06 * fract(s * 5.3), .05);
-  vec2 kL = mix(hip + vec2(-.08, 0.), fL, .5) + vec2(-.03, 0.), kR = mix(hip + vec2(.08, 0.), fR, .5) + vec2(.03, 0.);
-  float d = min(sdSeg(q, hip + vec2(-.08, 0.), kL), sdSeg(q, kL, fL)) - .06;
-  d = min(d, min(sdSeg(q, hip + vec2(.08, 0.), kR), sdSeg(q, kR, fR)) - .06);
-  float yy = clamp((q.y - hip.y) / (sh.y - hip.y), 0., 1.);
-  d = min(d, sdSeg(q, hip, sh - vec2(0., .06)) - mix(.12, .16, yy));
-  // a skirt or wide trousers for some, flaring out from the waist
-  if (fract(s * 7.3) < .45) {
-    float ky = clamp((hip.y + .05 - q.y) / .6, 0., 1.);
-    float sk = max(abs(q.x - lean * .3 * (1. - ky)) - mix(.15, .34, ky), max(q.y - hip.y - .05, hip.y - .6 - q.y));
-    d = min(d, sk);
-  }
-  d = min(d, length(q - hd) - .105);
-  d = min(d, sdSeg(q, sh + vec2(0., .05), hd) - .05);
-  // hair: a bun, a ponytail, or cropped
-  float hs = fract(s * 11.7);
-  if (hs < .35) d = min(d, length(q - hd - vec2(-.02, .12)) - .06);
-  else if (hs < .6) d = min(d, sdSeg(q, hd + vec2(-.08, .02), hd + vec2(-.16 - lean, -.2)) - .035);
-  // the arms, out to the hands
-  vec4 hn = uHand[i];
-  vec2 sL = sh + vec2(-.18, -.02), sR = sh + vec2(.18, -.02);
-  vec2 eL = elbowAt(sL, hn.xy, -1.), eR = elbowAt(sR, hn.zw, 1.);
-  d = min(d, min(sdSeg(q, sL, eL), sdSeg(q, eL, hn.xy)) - .042);
-  d = min(d, min(sdSeg(q, sR, eR), sdSeg(q, eR, hn.zw)) - .042);
-  return d;
-}
 
 /** The props, dark against the fire: the poi's chains, the staff, the hoop. */
 float propD(vec2 q, int i, int kind) {
@@ -542,86 +599,6 @@ vec3 trailsAt(vec2 q, int i, int nH, float px) {
   return L * uFire.y;
 }
 
-/** The light the fire throws on dancer i's body at q (its outline's normal n): its own flames, the breather's ball. */
-vec3 bodyLight(vec2 q, vec2 n, int i, int nH) {
-  vec3 c = uBase * .03 + skyLight() * .02 + fireRamp(.5) * uFire.w * .0015;
-  for (int h = 0; h < DH; h++) {
-    if (h >= nH) break;
-    int hi = i * DH + h;
-    float I = uHd[hi].w;
-    if (I <= .002) continue;
-    vec2 v = trP(hi * DK) - q;
-    float d2 = dot(v, v) + 1e-4;
-    float rim = max(dot(n, v) * inversesqrt(d2), 0.);
-    c += fireRamp(.6) * I * .5 / (1. + d2 * 4.) * (.025 + rim * rim * rim);
-  }
-  c += fireRamp(.65) * uJetL * .3;
-  return c;
-}
-
-/** The crowd standing round the circle, facing it (R: the row's radius). rgb: its colour, a: how much it hides. */
-vec4 crowdAt(vec3 h, vec3 rd, float t, float R, float row) {
-  float ang = atan(h.x, h.z);
-  float s = ang * R;
-  float px = t * gPix;
-  const float CW = .56;
-  float cell0 = floor(s / CW);
-  float d = 1e9;
-  vec3 lc = vec3(0.);
-  for (int j = 0; j < 2; j++) {
-    float cell = cell0 + (j == 0 ? 0. : (fract(s / CW) < .5 ? -1. : 1.));
-    float hh = hash12(vec2(cell, row));
-    if (hh < .1) continue;
-    float cx = (cell + .5 + .36 * (hh - .5)) * CW;
-    float H = 1.55 + .3 * hash12(vec2(cell, row + 3.1));
-    float wide = .88 + .25 * hash12(vec2(cell, row + 5.5));
-    vec2 q = vec2((s - cx) / wide, h.y);
-    float dd = length((q - vec2(0., H - .12)) * vec2(1., .85)) - .092;
-    dd = min(dd, sdSeg(q, vec2(0., H - .2), vec2(0., H - .3)) - .045);
-    dd = min(dd, sdSeg(q, vec2(-.13, H - .35), vec2(.13, H - .35)) - .065);
-    float ty = clamp((H - .35 - q.y) / .55, 0., 1.);
-    dd = min(dd, max(abs(q.x) - mix(.19, .14, ty), max(q.y - (H - .35), H - 1. - q.y)));
-    dd = min(dd, sdSeg(vec2(abs(q.x), q.y), vec2(.08, H - .95), vec2(.1, 0.)) - .065);
-    float raise = hash12(vec2(cell, row + 7.7));
-    if (raise > .74) {
-      float side = raise > .87 ? 1. : -1.;
-      vec2 hand = vec2(.26 * side, H + .2);
-      dd = min(dd, min(sdSeg(q, vec2(.15 * side, H - .35), vec2(.3 * side, H - .05)), sdSeg(q, vec2(.3 * side, H - .05), hand)) - .04);
-      // a few hold up a light
-      if (raise > .96) lc += mix(vec3(.4, .9, 1.), vec3(1., .3, .7), hash12(vec2(cell, 4.4))) * exp(-dot(q - hand, q - hand) / max(px * px * 2., 4e-4)) * .8;
-    }
-    d = min(d, dd);
-  }
-  float a = 1. - smoothstep(-px, px, d);
-  // their fronts faintly lit by the fire when they face us; the fire outlining them (their tops most)
-  float facing = dot(normalize(rd.xz), normalize(h.xz));
-  float edge = 1. - smoothstep(0., 3. * px + .02, -d);
-  vec3 fire = fireRamp(.5) * uFire.w;
-  vec3 col = uBase * .03 + fire * (.0035 * smoothstep(-.1, .6, facing) + .006 * edge) * smoothstep(.2, 1.5, h.y);
-  return vec4(col * a + lc, a);
-}
-
-/** Both rows of the crowd: far (behind the dancers) or near (between us and them). */
-vec4 crowdO(vec3 ro, vec3 rd, float tmax, bool near) {
-  vec4 acc = vec4(0.);
-  for (int r = 0; r < 2; r++) {
-    float R = r == 0 ? 12. : 12.9;
-    float A = dot(rd.xz, rd.xz), B = dot(ro.xz, rd.xz), C = dot(ro.xz, ro.xz) - R * R;
-    float disc = B * B - A * C;
-    if (disc < 0.) continue;
-    disc = sqrt(disc);
-    float t = near ? (-B - disc) / A : (-B + disc) / A;
-    if (t < .2 || t > tmax) continue;
-    vec3 h = ro + rd * t;
-    if (h.y > 2.3 || h.y < 0.) continue;
-    vec4 c = crowdAt(h, rd, t, R, float(r) * 17.3);
-    // the nearer row in front of the further: coming in from outside the outer row is met first, going out the inner
-    bool inFront = near;
-    acc = inFront ? vec4(c.rgb + acc.rgb * (1. - c.a), 1. - (1. - c.a) * (1. - acc.a)) : vec4(acc.rgb + c.rgb * (1. - acc.a), 1. - (1. - c.a) * (1. - acc.a));
-  }
-  return acc;
-}
-
 void main() {
   vec2 uv = (gl_FragCoord.xy - .5 * uRes) / uRes.y;
   gMoon = normalize(vec3(.45, .32, -1.));
@@ -665,10 +642,6 @@ void main() {
     col = playaSky(rd);
   }
 
-  // ---- the crowd's far side, behind the dancers
-  vec4 cf = crowdO(ro, rd, tHit, false);
-  col = col * (1. - cf.a) + cf.rgb;
-
   // ---- the dancers, each in its plane; nearer ones hide what is behind them
   float tt[DN];
   float aa[DN];
@@ -691,17 +664,12 @@ void main() {
     float px = t * gPix;
     int kind = int(uDb[i].x + .5);
     int nH = kind == 2 ? 4 : kind == 3 ? 1 : 2;
-    float bd = bodyD(q, i);
-    float a = 1. - smoothstep(-px, px, bd);
-    vec3 L = vec3(0.);
-    if (a > .01) {
-      const float e = .012;
-      vec2 g = vec2(bodyD(q + vec2(e, 0.), i) - bodyD(q - vec2(e, 0.), i), bodyD(q + vec2(0., e), i) - bodyD(q - vec2(0., e), i));
-      L = bodyLight(q, normalize(g + 1e-6), i, nH) * .35 * a;
-    }
+    // (the dancers themselves are dust, drawn over all this: art/dust/figures.ts; their props are thin lines of
+    // light catching the fire, never dark against it)
     float pd = propD(q, i, kind);
-    a = max(a, (1. - smoothstep(-px, px, pd)) * (kind == 0 ? .7 : .95));
-    L += trailsAt(q, i, nH, px);
+    float a = 0.;
+    vec3 L = trailsAt(q, i, nH, px);
+    L += fireRamp(.45) * (1. - smoothstep(0., max(px * 1.2, .006), pd)) * uDb[i].y * (kind == 0 ? .08 : .2);
     tt[i] = t;
     aa[i] = a;
     ll[i] = L;
@@ -731,9 +699,6 @@ void main() {
     col += fireRamp(.45) * h.w * .004 / (.03 + d2) * reach(d2, 1.2);
   }
 
-  // ---- the crowd's near side, between us and the fire
-  vec4 cn = crowdO(ro, rd, 1e4, true);
-  col = col * (1. - cn.a) + cn.rgb;
   gl_FragColor = vec4(hdrOut(col), 1.);
 }
 `,

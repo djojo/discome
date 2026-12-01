@@ -76,6 +76,12 @@ interface ShaderSceneOptions {
    */
   timeWarp?: (f: AudioFrame, dt: number) => { time: number; dt: number };
   update?: (u: Uniforms, frame: AudioFrame, params: ParamValues, dt: number, ctx: SceneCtx) => void;
+  /**
+   * Things drawn over the shader (dust figures, LED points: art/dust/), with a perspective camera matched to the
+   * shader's own: the Cadrage's, or the one the scene's update puts in ctx.view (rd = lookAt(pos, target) ·
+   * normalize(vec3(uv, focal)), uv in heights). Built once per instance, from the scene's uniforms (shared).
+   */
+  overlay?: (u: Uniforms) => { object: THREE.Object3D; dispose: () => void };
 }
 
 /** Per-instance helpers handed to a scene's update. */
@@ -85,6 +91,8 @@ export interface SceneCtx {
   /** The scene's own time and step (its timeWarp; the frame's otherwise). */
   time: number;
   dt: number;
+  /** The camera of a scene with its own (not a Cadrage), for its overlay: set by its update. */
+  view: { pos: THREE.Vector3; target: THREE.Vector3; focal: number } | null;
 }
 
 /** Fullscreen-quad scene: write a fragment shader, get audio uniforms + palette wired up. */
@@ -129,7 +137,7 @@ export function defineShaderScene(opts: ShaderSceneOptions): SceneGLDef {
       const flight = opts.flight ? new Flight() : null;
       if (flight && opts.flight?.roll === false) flight.rolls = false;
       const cadrage = opts.camera ? new Cadrage(opts.camera.framings, opts.camera.glideBars) : null;
-      const ctx: SceneCtx = { flight, camera: cadrage, time: 0, dt: 0 };
+      const ctx: SceneCtx = { flight, camera: cadrage, time: 0, dt: 0, view: null };
       let lastSeen = -1e9;
       const material = new THREE.ShaderMaterial({
         uniforms,
@@ -142,6 +150,11 @@ export function defineShaderScene(opts: ShaderSceneOptions): SceneGLDef {
       });
       const geometry = new THREE.PlaneGeometry(2, 2);
       scene.add(new THREE.Mesh(geometry, material));
+      // the overlay: its own scene, drawn over the shader's image with a camera matched to it
+      const overlay = opts.overlay?.(uniforms) ?? null;
+      const overScene = overlay ? new THREE.Scene() : null;
+      if (overlay) overScene!.add(overlay.object);
+      const overCam = new THREE.PerspectiveCamera(40, 1, 0.05, 6000);
 
       return {
         render(f, params, dt) {
@@ -196,6 +209,24 @@ export function defineShaderScene(opts: ShaderSceneOptions): SceneGLDef {
           }
           renderer.setRenderTarget(target);
           renderer.render(scene, camera);
+          // (the camera the shader was drawn with: its uniforms, as they were at the draw)
+          const view =
+            ctx.view ??
+            (cadrage
+              ? { pos: uniforms.uCamPos.value as THREE.Vector3, target: uniforms.uCamTarget.value as THREE.Vector3, focal: uniforms.uFocal.value as number }
+              : null);
+          if (overScene && view) {
+            overCam.aspect = target.width / Math.max(1, target.height);
+            overCam.fov = (2 * Math.atan(0.5 / view.focal) * 180) / Math.PI;
+            overCam.position.copy(view.pos);
+            overCam.up.set(0, 1, 0);
+            overCam.lookAt(view.target);
+            overCam.updateProjectionMatrix();
+            const clear = renderer.autoClear;
+            renderer.autoClear = false;
+            renderer.render(overScene, overCam);
+            renderer.autoClear = clear;
+          }
         },
         motion: opts.motion ? () => opts.motion!(uniforms) : flight ? () => flight.motion : undefined,
         dof: opts.dof ? () => opts.dof!(uniforms, ctx) : undefined,
@@ -203,6 +234,7 @@ export function defineShaderScene(opts: ShaderSceneOptions): SceneGLDef {
         dispose() {
           geometry.dispose();
           material.dispose();
+          overlay?.dispose();
         },
       };
     },
