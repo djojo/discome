@@ -3,9 +3,11 @@ import { defineShaderScene } from "../shader/defineShaderScene";
 import { paletteParam } from "../palettes";
 import { num } from "../utils";
 import { ART_LIB } from "./lib.glsl";
-import { FLIGHT_GLSL, flightParams } from "./flight";
+import { FLIGHT_GLSL, flightParams, flightView, type FlightView } from "./flight";
 import { wantCloudNoise } from "./cloudnoise";
 import { PLAYA_GLSL } from "./playa.glsl";
+import { DustFigures } from "./dust/figures";
+import { GEAR, riderPose, wheelCentres } from "./dust/rider";
 
 /** The riders of the peloton. */
 const NB = 14;
@@ -23,6 +25,8 @@ const LED: [number, number, number][] = [
 type Rider = { lane: number; ahead: number; phase: number; c1: number; c2: number; seed: number };
 type State = { seed: number; riders: Rider[]; shot: number; phrase: number; x: number; y: number; yaw: number; pitch: number; gx: number; gy: number; gyaw: number; gpitch: number };
 const states = new WeakMap<object, State>();
+/** The riders of dust (over the shader), and the camera they are drawn with. */
+const dusts = new WeakMap<object, { figs: DustFigures; view: FlightView; ro: THREE.Vector3; fwd: THREE.Vector3 }>();
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
 /** The camera's places beside the peloton: across from it, low by a wheel, behind its last riders, up over it. */
@@ -37,8 +41,9 @@ const SHOTS: { x: number; y: number; yaw: number; pitch: number }[] = [
 /**
  * Les Roues: the night on the playa, a peloton of bikes wound with light riding through it, the camera rolling along
  * with them. On every wheel the LEDs of its spokes draw a mandala as it turns (persistence of vision), each rider's
- * its own, turning slowly, changing with every phrase; the rear lights leave trails of light behind them. Through the
- * build the peloton draws tight, speeds up, the trails stretch out to the horizon and the mandalas bloom.
+ * its own, turning slowly, changing with every phrase; the rear lights leave trails of light behind them. The riders
+ * are dust, lit by their wheels, pedalling as they turn. Through the build the peloton draws tight, speeds up, the
+ * trails stretch out to the horizon and the mandalas bloom.
  */
 export const wheels = defineShaderScene({
   id: "tanit-wheels",
@@ -62,6 +67,16 @@ export const wheels = defineShaderScene({
     uSpin: { value: 0 },
     uTight: { value: 0 },
   }),
+  overlay: (u) => {
+    const figs = new DustFigures(NB, 4000, u, { gain: 1, spacing: 0.021, skirt: false });
+    figs.uniforms.uMoonD.value.set(-0.4, 0.3, -1).normalize();
+    // pale dust: the colours of the LEDs on it
+    figs.uniforms.uPale.value = 0.75;
+    // the riders passing right by the lens: faint ghosts
+    figs.uniforms.uNear.value.set(1.2, 3.2);
+    dusts.set(u, { figs, view: { pos: new THREE.Vector3(), target: new THREE.Vector3(), focal: 1.5, roll: 0 }, ro: new THREE.Vector3(), fwd: new THREE.Vector3() });
+    return { object: figs.object, dispose: () => figs.dispose() };
+  },
   update(u, f, p, dt, ctx) {
     let s = states.get(u);
     if (!s || s.seed !== u.uSeed.value) {
@@ -113,6 +128,30 @@ export const wheels = defineShaderScene({
       bc[i].set(c[0], c[1], c[2], 1 + 0.6 * f.beatPulse);
       bf[i].set(c2[0], c2[1], c2[2], 0.03 * Math.cos(travel * 0.06 + r.seed));
     });
+    // ---- the riders of dust: on their bikes (in the camera's frame along the way: the shader's z less ro.z), pedalling
+    // with their wheels, lit by them
+    const dust = dusts.get(u);
+    if (dust) {
+      const fw: [number, number, number] = [0, 0, -1];
+      s.riders.forEach((r, i) => {
+        const b = bk[i];
+        const o: [number, number, number] = [b.x, 0, b.y];
+        dust.figs.pose(i, riderPose(o, fw, r.phase / GEAR, (r.seed * 7.3) % 1 < 0.3, ctx.time + r.seed));
+        // (the peloton drawn tight lights each rider with its neighbours' wheels too: no more per wheel)
+        const k = bc[i].w * 1.3;
+        const c = LED[r.c1], c2 = LED[r.c2];
+        wheelCentres(o, fw).forEach((w, j) => dust.figs.light(i * 2 + j, w[0], w[1], w[2], 0.55, (c[0] * 0.75 + c2[0] * 0.25) * k, (c[1] * 0.75 + c2[1] * 0.25) * k, (c[2] * 0.75 + c2[2] * 0.25) * k));
+      });
+      dust.figs.commit();
+      const night = num(p.night, 1);
+      dust.figs.uniforms.uMoonC.value.set(0.07, 0.08, 0.13).multiplyScalar(0.3 + 0.7 * night);
+      // the dust off them streams behind
+      dust.figs.uniforms.uWindV.value.set(0.15, 0.1, 1 + 0.25 * speed);
+      dust.figs.uniforms.uKickT.value = f.beat ? 0 : (dust.figs.uniforms.uKickT.value as number) + dt;
+      dust.ro.set(s.x + (u.uSway.value as number) * 0.4, s.y, 0);
+      dust.fwd.set(Math.sin(s.yaw), s.pitch, -Math.cos(s.yaw));
+      ctx.view = flightView(u, dust.view, dust.ro, dust.fwd, 1.5, 0.5);
+    }
   },
   fragment: /* glsl */ `
 uniform float uNight;
@@ -147,8 +186,9 @@ vec3 mandala(float r, float a, float seed, vec3 c1, vec3 c2) {
 }
 
 /**
- * The riders, each drawn in its own upright plane (they all ride toward -z): the mandala of each wheel, the frame
- * wound with wire, the rider dark against it all. rgb: their light, a: how much the rider hides; t: the nearest.
+ * The bikes, each drawn in its own upright plane (they all ride toward -z): the mandala of each wheel, the dark tyres,
+ * the frame wound with wire (the riders are dust, over it all: art/dust/rider.ts). rgb: their light, a: how much the
+ * tyres hide; t: the nearest.
  */
 vec4 ridersO(vec3 ro, vec3 rd, float tmax, out float tBike) {
   tBike = 1e5;
@@ -180,15 +220,10 @@ vec4 ridersO(vec3 ro, vec3 rd, float tmax, out float tBike) {
     vec2 R = vec2(-.52, .34), BB = vec2(0., .3), S = vec2(-.14, .82), H = vec2(.4, .9), F = vec2(.52, .34);
     float fd = min(min(seg(q, R, BB), seg(q, BB, S)), min(min(seg(q, S, R), seg(q, S, H)), min(seg(q, H, F), seg(q, BB, H))));
     led += c2 * exp(-pow(fd / w, 2.)) * kk * .8;
-    // the rider, leaning over the bars
-    vec2 sh = vec2(.16, 1.3);
-    float body = min(min(seg(q, S + vec2(0., .08), sh) - .1, length(q - vec2(.26, 1.48)) - .09), min(seg(q, sh, H) - .035, seg(q, S, BB + vec2(.12, .05)) - .055));
-    float fig = 1. - smoothstep(-px, px, body);
     // the rear light
     led += vec3(1., .1, .08) * exp(-dot(q - vec2(-.62, .55), q - vec2(-.62, .55)) / (w * w * 4.)) * kk * kk * 3.;
     L += led * edge;
-    occ = max(occ, fig * .95 * edge);
-    if (fig > .5 || fd < w) tBike = min(tBike, t);
+    if (fd < w) tBike = min(tBike, t);
   }
   return vec4(L, occ);
 }

@@ -1,15 +1,23 @@
 import * as THREE from "three";
-import { DUST_FRAG, DUST_GLSL } from "./dust.glsl";
+import { dustBlend, DUST_FRAG, DUST_GLSL } from "./dust.glsl";
 import { bodyGrains, bonesOf, dustUniforms, grainAt, standing, type Pose, type V3 } from "./figures";
 
 /**
  * A crowd of dust: rows of people standing round a centre, facing it, made of grains like the dust figures but placed
- * once (no skeleton each, so there can be hundreds): some with an arm or both raised. They sway, their raised arms wave
- * with the music, lit by the light at the centre (a fire, a stage) and outlined by the moon.
+ * once (no skeleton each, so there can be hundreds): some with an arm or both raised, some with a glow stick or an LED
+ * that lights their face and hands. They sway, their raised arms wave with the music, lit by the light at the centre
+ * (a fire, a stage) and outlined by the moon.
  */
 
 /** A row: its radius round the centre, the room each person takes along it (m). */
 export type CrowdRow = { radius: number; spacing: number };
+
+/** The glow sticks' and LEDs' colours (linear light). */
+const GLOW: V3[] = [
+  [1, 0.25, 0.7],
+  [0.3, 0.9, 1],
+  [0.5, 1, 0.35],
+];
 
 const CROWD_VERT = /* glsl */ `
 uniform vec3 uCenter;
@@ -18,6 +26,7 @@ uniform float uCheer;
 ${DUST_GLSL}
 attribute vec3 aN;
 attribute vec4 aQ;
+attribute vec3 aE;
 out vec3 vCol;
 void main() {
   vec3 p = position;
@@ -34,14 +43,23 @@ void main() {
   }
   uint id = uint(gl_VertexID);
   float h1 = hashU(id), h2 = hashU(id + 0x9e3779b9U), h3 = hashU(id + 0x3c6ef372U), h4 = hashU(id + 0xdaa66d2bU);
+  float near = nearFade(p);
+  // a glow stick's own grains: its light, twinkling with the hats
+  if (dot(aN, aN) < .25) {
+    vec2 sz = grainSize(p, 1.8);
+    vCol = aE * (.7 + .5 * uHat) * (.85 + .3 * sin(uTime * 3. + h1 * 40.)) * sz.y * uGain * near;
+    gl_PointSize = sz.x;
+    gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
+    return;
+  }
   float leak = step(.98, h4);
   float lp = fract(uTime * (.2 + .2 * h2) + h1);
   p += leak * (uWindV * lp * (.5 + h3) + vec3(0., .3 * h2, 0.) * lp);
-  float fade = mix(1., (1. - lp) * (1. - lp), leak);
+  float fade = mix(1., (1. - lp) * (1. - lp), leak) * near;
   vec3 n = aN;
   vec3 V = normalize(cameraPosition - p);
   float facing = dot(n, V);
-  vec3 lit = dustLight(p, n);
+  vec3 lit = dustLight(p, n) + aE * (.7 + .5 * uHat);
   float rim = pow(1. - abs(facing), 3.);
   lit += uMoonC * (rim * (.5 + .5 * max(dot(n, uMoonD), 0.)) + .06);
   float b = .3 + .7 * smoothstep(-.3, .5, facing);
@@ -60,11 +78,15 @@ export class DustCrowd {
   /** How many people stand in it. */
   readonly people: number;
 
+  /**
+   * gaps: the share of places left empty; glow: the share of people holding a glow stick or an LED (in a raised hand,
+   * or at the chest); depth: hidden behind what the scene drew (its depth).
+   */
   constructor(
     rows: CrowdRow[],
     perPerson: number,
     scene: Record<string, THREE.IUniform>,
-    opts: { center?: V3; gain?: number; spacing?: number; rnd?: () => number } = {},
+    opts: { center?: V3; gain?: number; spacing?: number; rnd?: () => number; gaps?: number; glow?: number; depth?: boolean } = {},
   ) {
     const rnd = opts.rnd ?? Math.random;
     const c = opts.center ?? [0, 0, 0];
@@ -72,12 +94,13 @@ export class DustCrowd {
     const pos: number[] = [];
     const nrm: number[] = [];
     const info: number[] = [];
+    const emit: number[] = [];
     let people = 0;
     for (const row of rows) {
       const step = row.spacing / row.radius;
       const n = Math.floor((Math.PI * 2) / step);
       for (let i = 0; i < n; i++) {
-        if (rnd() < 0.08) continue;
+        if (rnd() < (opts.gaps ?? 0.08)) continue;
         const a = (i + 0.5 + (rnd() - 0.5) * 0.6) * step;
         const r = row.radius + (rnd() - 0.5) * 0.4;
         const out: V3 = [Math.sin(a), 0, Math.cos(a)];
@@ -106,6 +129,10 @@ export class DustCrowd {
           pose[k] = world(local[k]);
         const bones = bonesOf(pose);
         const hash = rnd();
+        // a glow stick: in the raised hand, or held at the chest; its light on its holder
+        const glow = rnd() < (opts.glow ?? 0) ? GLOW[Math.floor(rnd() * GLOW.length)] : null;
+        const inHand = raiseR || raiseL;
+        const stick: V3 = raiseR ? pose.handR : raiseL ? pose.handL : world([0.05, H * 0.72, 0.18]);
         for (let g = 0; g < perPerson; g++) {
           const o = g * 4;
           const at = grainAt(bones, facing, template, o);
@@ -115,6 +142,21 @@ export class DustCrowd {
           pos.push(...at.p);
           nrm.push(...at.n);
           info.push(hash, arm, sh, H);
+          if (glow) {
+            const dx = at.p[0] - stick[0], dy = at.p[1] - stick[1], dz = at.p[2] - stick[2];
+            const d2 = dx * dx + dy * dy + dz * dz;
+            const reach = Math.max(0, 1 - d2 / 0.81) ** 2 / (1 + d2 / 0.09);
+            emit.push(glow[0] * reach, glow[1] * reach, glow[2] * reach);
+          } else emit.push(0, 0, 0);
+        }
+        if (glow) {
+          for (let g = 0; g < 24; g++) {
+            const along = (rnd() - 0.5) * 0.16;
+            pos.push(stick[0] + (rnd() - 0.5) * 0.03, stick[1] + along + (inHand ? 0.08 : 0), stick[2] + (rnd() - 0.5) * 0.03);
+            nrm.push(0, 0, 0);
+            info.push(hash, inHand ? 1 : 0, sh, H);
+            emit.push(glow[0] * 2.5, glow[1] * 2.5, glow[2] * 2.5);
+          }
         }
         people++;
       }
@@ -124,6 +166,7 @@ export class DustCrowd {
     geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
     geo.setAttribute("aN", new THREE.BufferAttribute(new Float32Array(nrm), 3));
     geo.setAttribute("aQ", new THREE.BufferAttribute(new Float32Array(info), 4));
+    geo.setAttribute("aE", new THREE.BufferAttribute(new Float32Array(emit), 3));
     this.uniforms = {
       ...scene,
       ...dustUniforms(opts.gain ?? 1, opts.spacing ?? 0.04),
@@ -131,14 +174,12 @@ export class DustCrowd {
       uKickT: { value: 9 },
       uCheer: { value: 0 },
     };
+    (this.uniforms.uNear.value as THREE.Vector2).set(0.5, 2.5);
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
       vertexShader: CROWD_VERT,
       fragmentShader: DUST_FRAG,
-      transparent: true,
-      depthWrite: false,
-      depthTest: false,
-      blending: THREE.AdditiveBlending,
+      ...dustBlend(opts.depth),
     });
     this.object = new THREE.Points(geo, mat);
     this.object.frustumCulled = false;

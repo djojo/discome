@@ -762,7 +762,7 @@ export class Compositor {
     const hdr = def.hdr === true && this.targetType !== THREE.UnsignedByteType;
     const k = this.scaleOf(def, scale);
     const tw = Math.max(1, Math.floor(w * k)), th = Math.max(1, Math.floor(h * k));
-    const target = new THREE.WebGLRenderTarget(tw, th, { samples: is3D ? 4 : 0, depthBuffer: is3D, type: this.targetType });
+    const target = new THREE.WebGLRenderTarget(tw, th, { samples: is3D ? 4 : 0, depthBuffer: is3D || def.depth === true, type: this.targetType });
     const developed =
       !is3D && (scale === 1 || hdr) ? new THREE.WebGLRenderTarget(tw, th, { depthBuffer: false, type: this.targetType }) : undefined;
     const instance = def.create({ renderer: this.renderer, viewport, target });

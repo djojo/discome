@@ -1,3 +1,4 @@
+import * as THREE from "three";
 import type { AudioFrame } from "@/lib/audio/AudioEngine";
 import type { ParamDef } from "../types";
 
@@ -205,6 +206,30 @@ vec2 flightShake() {
   return vec2(sin(t * 9.1) + .6 * sin(t * 15.7 + 1.3), sin(t * 8.3 + 2.1) + .6 * sin(t * 13.9)) * k;
 }
 `;
+
+/** A flight scene's camera, as its shader draws it, for its overlay (SceneCtx.view). */
+export type FlightView = { pos: THREE.Vector3; target: THREE.Vector3; focal: number; roll: number };
+
+const F = new THREE.Vector3(), R = new THREE.Vector3(), U = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * The camera of a flight scene's shader (rd = lookAt(ro, ro + fwd) · normalize(vec3(uv, flightFocal(base))), uv first
+ * turned by roll then moved by flightShake() · shake), written into view for its overlay.
+ */
+export function flightView(u: Record<string, THREE.IUniform>, view: FlightView, ro: THREE.Vector3, fwd: THREE.Vector3, base: number, shake: number, roll = 0) {
+  const sp = u.uSpeed.value as number, ac = u.uAccel.value as number, t = u.uTime.value as number;
+  const k = (0.0025 * sp * sp + 0.003 * Math.max(ac, 0)) * shake;
+  const dx = (Math.sin(t * 9.1) + 0.6 * Math.sin(t * 15.7 + 1.3)) * k;
+  const dy = (Math.sin(t * 8.3 + 2.1) + 0.6 * Math.sin(t * 13.9)) * k;
+  view.focal = base / (1 + sp * 0.55);
+  F.copy(fwd).normalize();
+  R.crossVectors(F, UP).normalize();
+  U.crossVectors(R, F);
+  view.pos.copy(ro);
+  view.target.copy(ro).addScaledVector(R, dx).addScaledVector(U, dy).addScaledVector(F, view.focal);
+  view.roll = roll;
+  return view;
+}
 
 export const flightUniforms = () => ({
   uTravel: { value: 0 },

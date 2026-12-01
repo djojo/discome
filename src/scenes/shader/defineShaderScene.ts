@@ -34,6 +34,18 @@ mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 
 type Uniforms = Record<string, THREE.IUniform>;
 
+/** The overlay camera's near and far planes (metres): a scene's depth (fragDepth) is written for them. */
+const NEAR = 0.05;
+const FAR = 6000;
+
+/** For a scene that writes its depth: the depth buffer's value for a hit z metres ahead (along the view's axis). */
+const DEPTH_GLSL = /* glsl */ `
+float fragDepth(float z) {
+  const float n = ${NEAR.toFixed(2)}, f = ${FAR.toFixed(1)};
+  return .5 + .5 * ((f + n) / (f - n) - 2. * f * n / ((f - n) * max(z, n)));
+}
+`;
+
 interface ShaderSceneOptions {
   id: string;
   name: string;
@@ -82,6 +94,11 @@ interface ShaderSceneOptions {
    * normalize(vec3(uv, focal)), uv in heights). Built once per instance, from the scene's uniforms (shared).
    */
   overlay?: (u: Uniforms) => { object: THREE.Object3D; dispose: () => void };
+  /**
+   * The shader writes its depth: gl_FragDepth = fragDepth(z), z the hit's distance along the view's axis (1. for the
+   * sky). The overlay then hides behind what the shader drew (see SceneMeta.depth).
+   */
+  depth?: boolean;
 }
 
 /** Per-instance helpers handed to a scene's update. */
@@ -91,8 +108,11 @@ export interface SceneCtx {
   /** The scene's own time and step (its timeWarp; the frame's otherwise). */
   time: number;
   dt: number;
-  /** The camera of a scene with its own (not a Cadrage), for its overlay: set by its update. */
-  view: { pos: THREE.Vector3; target: THREE.Vector3; focal: number } | null;
+  /**
+   * The camera of a scene with its own (not a Cadrage), for its overlay: set by its update. roll: the image turned
+   * by it (the shader's uv *= rot(roll)).
+   */
+  view: { pos: THREE.Vector3; target: THREE.Vector3; focal: number; roll?: number } | null;
 }
 
 /** Fullscreen-quad scene: write a fragment shader, get audio uniforms + palette wired up. */
@@ -106,6 +126,7 @@ export function defineShaderScene(opts: ShaderSceneOptions): SceneGLDef {
     energy: opts.energy,
     renderScale: opts.renderScale,
     mask: opts.mask,
+    depth: opts.depth,
     hdr: opts.hdr,
     heads: opts.heads,
     params: opts.params,
@@ -142,11 +163,13 @@ export function defineShaderScene(opts: ShaderSceneOptions): SceneGLDef {
       const material = new THREE.ShaderMaterial({
         uniforms,
         vertexShader: "void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }",
-        fragmentShader: HEADER + opts.fragment,
+        fragmentShader: HEADER + (opts.depth ? DEPTH_GLSL : "") + opts.fragment,
         // no float target to hand the light over in: the scene tone-maps itself
         ...(opts.hdr && target.texture.type === THREE.UnsignedByteType ? { defines: { LDR_OUT: "" } } : {}),
-        depthTest: false,
-        depthWrite: false,
+        // a scene writing its depth writes it whatever was there (the test must be on for the write)
+        depthTest: opts.depth === true,
+        depthWrite: opts.depth === true,
+        depthFunc: THREE.AlwaysDepth,
       });
       const geometry = new THREE.PlaneGeometry(2, 2);
       scene.add(new THREE.Mesh(geometry, material));
@@ -154,7 +177,7 @@ export function defineShaderScene(opts: ShaderSceneOptions): SceneGLDef {
       const overlay = opts.overlay?.(uniforms) ?? null;
       const overScene = overlay ? new THREE.Scene() : null;
       if (overlay) overScene!.add(overlay.object);
-      const overCam = new THREE.PerspectiveCamera(40, 1, 0.05, 6000);
+      const overCam = new THREE.PerspectiveCamera(40, 1, NEAR, FAR);
 
       return {
         render(f, params, dt) {
@@ -210,7 +233,7 @@ export function defineShaderScene(opts: ShaderSceneOptions): SceneGLDef {
           renderer.setRenderTarget(target);
           renderer.render(scene, camera);
           // (the camera the shader was drawn with: its uniforms, as they were at the draw)
-          const view =
+          const view: SceneCtx["view"] =
             ctx.view ??
             (cadrage
               ? { pos: uniforms.uCamPos.value as THREE.Vector3, target: uniforms.uCamTarget.value as THREE.Vector3, focal: uniforms.uFocal.value as number }
@@ -221,6 +244,7 @@ export function defineShaderScene(opts: ShaderSceneOptions): SceneGLDef {
             overCam.position.copy(view.pos);
             overCam.up.set(0, 1, 0);
             overCam.lookAt(view.target);
+            if (view.roll) overCam.rotateZ(view.roll);
             overCam.updateProjectionMatrix();
             const clear = renderer.autoClear;
             renderer.autoClear = false;

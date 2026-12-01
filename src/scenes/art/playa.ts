@@ -3,11 +3,13 @@ import { defineShaderScene } from "../shader/defineShaderScene";
 import { paletteParam } from "../palettes";
 import { num } from "../utils";
 import { ART_LIB } from "./lib.glsl";
-import { FLIGHT_GLSL, flightParams } from "./flight";
+import { FLIGHT_GLSL, flightParams, flightView, type FlightView } from "./flight";
 import { wantCloudNoise } from "./cloudnoise";
 import { PLAYA_GLSL } from "./playa.glsl";
 import { FIRE_GLSL } from "./fire.glsl";
 import { Embers, emberUniforms, Jet, Wind } from "./tanit";
+import { DustFigures } from "./dust/figures";
+import { GEAR, riderPose, wheelCentres } from "./dust/rider";
 
 /** Bikes crossing at once, flame cannons on the art car, dust devils, vehicles out of the storm, point lights. */
 const NB = 5;
@@ -26,7 +28,7 @@ const LED: [number, number, number][] = [
   [1, 0.85, 0.6],
 ];
 
-type Bike = { x: number; z: number; dir: number; speed: number; c: number; f: number; on: number; phase: number };
+type Bike = { x: number; z: number; dir: number; speed: number; c: number; f: number; on: number; phase: number; crank: number; hair: boolean };
 type Devil = { x: number; z: number; h: number; life: number; age: number };
 type Car = { x: number; z: number; h: number; speed: number; on: number };
 type State = {
@@ -57,6 +59,8 @@ type State = {
   seen: number;
 };
 const states = new WeakMap<object, State>();
+/** The riders of dust (over the shader), and the camera they are drawn with. */
+const dusts = new WeakMap<object, { figs: DustFigures; view: FlightView; ro: THREE.Vector3; fwd: THREE.Vector3 }>();
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
@@ -65,7 +69,7 @@ function newState(night: number): State {
     wind: new Wind(),
     embers: new Embers(),
     jets: Array.from({ length: NJ }, () => new Jet()),
-    bikes: Array.from({ length: NB }, () => ({ x: 0, z: 0, dir: 0, speed: 0, c: 0, f: 1, on: 0, phase: 0 })),
+    bikes: Array.from({ length: NB }, () => ({ x: 0, z: 0, dir: 0, speed: 0, c: 0, f: 1, on: 0, phase: 0, crank: 0, hair: false })),
     devils: Array.from({ length: ND }, () => ({ x: 0, z: 0, h: 0, life: 0, age: 99 })),
     cars: Array.from({ length: NC }, () => ({ x: 0, z: 0, h: 0, speed: 0, on: 0 })),
     carSide: Math.random() < 0.5 ? -1 : 1,
@@ -102,6 +106,7 @@ function launchBike(b: Bike, cx: number, cz: number, yaw: number) {
   b.c = Math.floor(Math.random() * LED.length);
   b.f = Math.floor(Math.random() * LED.length);
   b.on = 0;
+  b.hair = Math.random() < 0.3;
 }
 
 /**
@@ -152,6 +157,13 @@ export const playa = defineShaderScene({
     uPL: { value: Array.from({ length: NL }, () => new THREE.Vector4(0, -100, 0, 1)) },
     uPLC: { value: Array.from({ length: NL }, () => new THREE.Vector3()) },
   }),
+  overlay: (u) => {
+    const figs = new DustFigures(NB, 3000, u, { gain: 1, spacing: 0.024, skirt: false });
+    // pale dust: the colours of the LEDs on it
+    figs.uniforms.uPale.value = 0.75;
+    dusts.set(u, { figs, view: { pos: new THREE.Vector3(), target: new THREE.Vector3(), focal: 1.5, roll: 0 }, ro: new THREE.Vector3(), fwd: new THREE.Vector3() });
+    return { object: figs.object, dispose: () => figs.dispose() };
+  },
   update(u, f, p, dt, ctx) {
     const now = performance.now() / 1000;
     let s = states.get(u);
@@ -217,6 +229,7 @@ export const playa = defineShaderScene({
       b.x += Math.sin(b.dir) * b.speed * dt;
       b.z -= Math.cos(b.dir) * b.speed * dt;
       b.phase += b.speed * dt * 0.6;
+      b.crank += (b.speed * dt) / 0.34 / GEAR;
       const c = LED[b.c], fc = LED[b.f];
       (u.uBike.value as THREE.Vector4[])[i].set(b.x, b.z, b.dir, b.phase);
       (u.uBikeC.value as THREE.Vector4[])[i].set(c[0], c[1], c[2], b.on * (0.8 + 0.4 * f.onsetPulse));
@@ -285,6 +298,40 @@ export const playa = defineShaderScene({
       c.z -= Math.cos(c.h) * c.speed * dt;
       (u.uCar.value as THREE.Vector4[])[i].set(c.x, c.z, c.on * Math.min(1, s!.storm * 1.5) * (0.85 + 0.3 * f.bass), c.h);
     });
+
+    // ---- the riders of dust on the bikes (in the camera's frame along the way: z less camZ), lit by their wheels and
+    // the art car's fire, outlined by the dusk and then the moon; the storm swallows them
+    const dust = dusts.get(u);
+    if (dust) {
+      const figs = dust.figs;
+      s.bikes.forEach((b, i) => {
+        const on = b.on * (b.speed > 0 ? 1 : 0);
+        if (on <= 0.01) {
+          figs.pose(i, null);
+          figs.light(i * 2, 0, 0, 0, 0, 0, 0, 0);
+          figs.light(i * 2 + 1, 0, 0, 0, 0, 0, 0, 0);
+          return;
+        }
+        const fw: [number, number, number] = [Math.sin(b.dir), 0, -Math.cos(b.dir)];
+        const o: [number, number, number] = [b.x, 0, b.z - camZ];
+        figs.pose(i, riderPose(o, fw, b.crank, b.hair, ctx.time + i * 3.1));
+        const c = LED[b.c], fc = LED[b.f];
+        const k = on * (0.8 + 0.4 * f.onsetPulse) * 2.4;
+        wheelCentres(o, fw).forEach((w, j) => figs.light(i * 2 + j, w[0], w[1], w[2], 0.55, (c[0] * 0.7 + fc[0] * 0.3) * k, (c[1] * 0.7 + fc[1] * 0.3) * k, (c[2] * 0.7 + fc[2] * 0.3) * k));
+      });
+      figs.light(NB * 2, carX, 6, carZ - camZ, 8, fl * 1.1, fl * 0.42, fl * 0.08);
+      figs.commit();
+      const night = u.uNight.value as number;
+      const pal1 = u.uPal1.value as THREE.Vector3;
+      figs.uniforms.uMoonD.value.copy(u.uDuskDir.value as THREE.Vector3).setY(0.15).normalize().lerp((u.uMoonDir.value as THREE.Vector3).clone().normalize(), night).normalize();
+      figs.uniforms.uMoonC.value.set(pal1.x * 0.35, pal1.y * 0.35, pal1.z * 0.35).lerp(new THREE.Vector3(0.1, 0.11, 0.18), night);
+      figs.uniforms.uGain.value = 1 - 0.85 * (u.uStorm.value as number);
+      figs.uniforms.uWindV.value.set(s.wind.x * 0.3, 0.1, s.wind.z * 0.3);
+      figs.uniforms.uKickT.value = f.beat ? 0 : (figs.uniforms.uKickT.value as number) + dt;
+      dust.ro.set((u.uSway.value as number) * 2, s.alt + (u.uDive.value as number) * 0.6, 0);
+      dust.fwd.set(Math.sin(s.yaw), s.pitch, -Math.cos(s.yaw));
+      ctx.view = flightView(u, dust.view, dust.ro, dust.fwd, 1.5, 1, (u.uBank.value as number) * 0.3);
+    }
   },
   fragment: /* glsl */ `
 uniform float uNight;
@@ -490,7 +537,7 @@ float seg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(p
 
 /**
  * The bikes: drawn in their own upright plane, wheels ringed with LEDs and spokes of light turning, the frame wound
- * with wire of another colour, the rider a dark figure. rgb: their light, a: how much the rider hides; t: the nearest.
+ * with wire of another colour (the riders are dust, over it all: art/dust/rider.ts). rgb: their light; t: the nearest.
  */
 vec4 bikesO(vec3 ro, vec3 rd, float tmax, out float tBike) {
   tBike = 1e5;
@@ -531,14 +578,9 @@ vec4 bikesO(vec3 ro, vec3 rd, float tmax, out float tBike) {
     vec2 R = vec2(-.52, .34), BB = vec2(0., .3), S = vec2(-.14, .82), H = vec2(.4, .9), F = vec2(.52, .34);
     float fd = min(min(seg(q, R, BB), seg(q, BB, S)), min(min(seg(q, S, R), seg(q, S, H)), min(seg(q, H, F), seg(q, BB, H))));
     led += uBikeF[i] * exp(-pow(fd / w, 2.)) * k * .9;
-    // the rider: a dark figure (body, head, arm, leg)
-    vec2 sh = vec2(.12, 1.35);
-    float body = min(min(seg(q, S + vec2(0., .06), sh) - .13, length(q - vec2(.2, 1.56)) - .11), min(seg(q, sh, H) - .045, seg(q, S, BB + vec2(.12, .05)) - .07));
-    float fig = 1. - smoothstep(-px, px, body);
     float halo = exp(-max(fd, 0.) * 3.) * .05;
     L += (led + uBikeC[i].rgb * halo) * on * edge;
-    occ = max(occ, fig * on * edge * .92);
-    if (fig > .5 || fd < w) tBike = min(tBike, t);
+    if (fd < w) tBike = min(tBike, t);
   }
   return vec4(L, occ);
 }

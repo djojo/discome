@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { DUST_FRAG, DUST_GLSL, DUST_NL } from "./dust.glsl";
+import { dustBlend, DUST_FRAG, DUST_GLSL, DUST_NL } from "./dust.glsl";
 
 /**
  * People made of dust, like the goddess: grains on the surface of a body of capsules ("bones"), each grain tied to its
@@ -88,10 +88,11 @@ export function standing(height = 1.75): Pose {
 
 /**
  * The grains of one body: [bone, t, angle, depth] each. t: 0..1 along the bone's side; -1..0 on the cap at its start
- * (-1 its pole), 1..2 on the cap at its end (2 its pole), spread evenly over the area.
+ * (-1 its pole), 1..2 on the cap at its end (2 its pole), spread evenly over the area (~2 m², ~3 m² with a skirt:
+ * grains `sqrt(area / n)` apart). skirt: false for bodies that never wear one (none of their grains wasted on it).
  */
-export function bodyGrains(n: number, rnd: () => number = Math.random): Float32Array {
-  const bones = bonesOf(standing());
+export function bodyGrains(n: number, rnd: () => number = Math.random, skirt = true): Float32Array {
+  const bones = bonesOf({ ...standing(), skirt: skirt ? 0.3 : 0 });
   const parts = bones.map((b) => {
     const L = len(sub(b.b, b.a));
     const side = Math.PI * (b.ra + b.rb) * L;
@@ -149,6 +150,8 @@ export function dustUniforms(gain: number, spacing: number) {
     uWindV: { value: new THREE.Vector3(0.6, 0, 0.4) },
     uGain: { value: gain },
     uSpacing: { value: spacing },
+    uPale: { value: 0 },
+    uNear: { value: new THREE.Vector2(0.2, 0.5) },
   };
 }
 
@@ -197,7 +200,7 @@ void main() {
   float leak = step(.965, h4);
   float lp = fract(uTime * (.3 + .25 * h2) + h1);
   p += leak * (uWindV * lp * (.5 + .8 * h3) + vec3(0., .25 * h2, 0.) * lp + (vec3(h3, h1, h2) - .5) * lp * .3);
-  float fade = mix(1., (1. - lp) * (1. - lp), leak);
+  float fade = mix(1., (1. - lp) * (1. - lp), leak) * nearFade(p);
 
   vec3 V = normalize(cameraPosition - p);
   float facing = dot(n, V);
@@ -231,12 +234,12 @@ export class DustFigures {
     private readonly count: number,
     perFigure: number,
     scene: Record<string, THREE.IUniform>,
-    opts: { gain?: number; spacing?: number } = {},
+    opts: { gain?: number; spacing?: number; depth?: boolean; skirt?: boolean } = {},
   ) {
     this.data = new Float32Array(this.width * count * 4);
     this.tex = new THREE.DataTexture(this.data, this.width, count, THREE.RGBAFormat, THREE.FloatType);
     this.tex.needsUpdate = true;
-    const grains = bodyGrains(perFigure);
+    const grains = bodyGrains(perFigure, Math.random, opts.skirt ?? true);
     const all = new Float32Array(perFigure * count * 4);
     for (let i = 0; i < count; i++) all.set(grains, i * perFigure * 4);
     const geo = new THREE.BufferGeometry();
@@ -247,10 +250,7 @@ export class DustFigures {
       uniforms: this.uniforms,
       vertexShader: FIGURE_VERT(perFigure),
       fragmentShader: DUST_FRAG,
-      transparent: true,
-      depthWrite: false,
-      depthTest: false,
-      blending: THREE.AdditiveBlending,
+      ...dustBlend(opts.depth),
     });
     this.object = new THREE.Points(geo, mat);
     this.object.frustumCulled = false;

@@ -66,6 +66,8 @@ export interface SceneMeta {
   renderScale?: number;
   /** Alpha of the output is the subject's silhouette: the background stays behind it. */
   mask?: boolean;
+  /** The scene writes its depth (gl_FragDepth): its target gets a depth buffer, what it draws over hides behind it. */
+  depth?: boolean;
   /**
    * Photographic scene: it hands over its light, linear and unbounded, and the compositor grades it (tone curve,
    * vignette, bloom of its real highlights) like every other one. Graphic scenes (2D, line drawings, the classic 3D)

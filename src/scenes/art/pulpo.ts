@@ -8,6 +8,7 @@ import { wantCloudNoise } from "./cloudnoise";
 import { PLAYA_GLSL } from "./playa.glsl";
 import { FIRE_GLSL } from "./fire.glsl";
 import { Embers, emberUniforms, Jet } from "./tanit";
+import { DustCrowd } from "./dust/crowd";
 
 /** Tentacles, the points along each, and the flame cannons (one at each tip, one on top of the head). */
 const NT = 8;
@@ -16,10 +17,10 @@ const NJ = NT + 1;
 
 /**
  * Framings round the octopus (metres; it faces +z, its head ~6.6 m up, its tentacles reaching ~7 m out; the crowd in
- * three rows from 11.5 m to 17 m).
+ * four rows from 11.3 m to 17.6 m).
  */
 const FRAMINGS: Framing[] = [
-  // behind the crowd: their silhouettes against the fire
+  // behind the crowd: their dust lit by the fire
   { az: -0.3, el: -0.15, dist: 24, target: [0, 5.5, 0], focal: 1.5, weight: 3 },
   { az: 0.1, el: -0.05, dist: 26, target: [0, 5, 0], focal: 1.5, weight: 2 },
   { az: 0.7, el: 0.05, dist: 20, target: [0, 5.5, 0], focal: 1.45, weight: 2 },
@@ -32,8 +33,10 @@ const FRAMINGS: Framing[] = [
   { az: 0, el: -0.03, dist: 30, target: [0, 9, 0], focal: 1.3, weight: 3, tag: "drop" },
 ];
 
-type State = { seed: number; jets: Jet[]; embers: Embers; beats: number; raise: number; dropT: number };
+type State = { seed: number; jets: Jet[]; embers: Embers; beats: number; raise: number; dropT: number; kickT: number };
 const states = new WeakMap<object, State>();
+/** The crowd of dust round it (over the shader, hidden behind it). */
+const crowds = new WeakMap<object, DustCrowd>();
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const V = () => new THREE.Vector3();
 const P0 = V(), P1 = V(), P2 = V(), P3 = V(), Q = V();
@@ -44,7 +47,7 @@ const P0 = V(), P1 = V(), P2 = V(), P3 = V(), Q = V();
  * cannon on top; its body a cage of bent pipes on an old truck; eight tentacles of armoured segments curling round it,
  * each with a torch at its tip. It moves at its own slow pace, swaying its tentacles; on the kick its torches fire one
  * after another round the circle; on the drop it raises its tentacles and the head shoots a fireball into the night.
- * Round it, the crowd, their lights, their silhouettes against the fire.
+ * Round it, the crowd in dust, lit by its fire, their glow sticks and LEDs, their arms up on the drop.
  */
 export const pulpo = defineShaderScene({
   id: "tanit-pulpo",
@@ -53,6 +56,20 @@ export const pulpo = defineShaderScene({
   hdr: true,
   renderScale: 0.7,
   camera: { framings: FRAMINGS, glideBars: 3 },
+  // the crowd, in dust lit by its fire, hidden behind it
+  depth: true,
+  overlay: (u) => {
+    const crowd = new DustCrowd(
+      [11.3, 13.4, 15.5, 17.6].map((radius) => ({ radius, spacing: 1.05 })),
+      900,
+      u,
+      { gain: 1, spacing: 0.05, gaps: 0.38, glow: 0.22, depth: true },
+    );
+    crowd.uniforms.uMoonD.value.set(-0.5, 0.3, -1).normalize();
+    crowd.uniforms.uWindV.value.set(0.45, 0, -0.15);
+    crowds.set(u, crowd);
+    return { object: crowd.object, dispose: () => crowd.dispose() };
+  },
   description:
     "Le poulpe mécanique reconstitué d'après les photos : tête en plaques de cuivre rivetées, yeux en longues-vues, bouche à dents, corps en cage de tubes sur un vieux camion, huit tentacules blindés aux torches de feu. Les torches crachent sur le kick, une boule de feu jaillit de sa tête au drop ; la foule autour, ses lumières.",
   params: [paletteParam("tanitNuit"), { type: "range", key: "night", label: "Nuit", min: 0, max: 1, step: 0.05, default: 0.95 }],
@@ -70,7 +87,7 @@ export const pulpo = defineShaderScene({
   update(u, f, p, dt, ctx) {
     let s = states.get(u);
     if (!s || s.seed !== u.uSeed.value) {
-      states.set(u, (s = { seed: u.uSeed.value as number, jets: Array.from({ length: NJ }, () => new Jet()), embers: new Embers(), beats: 0, raise: 0, dropT: 99 }));
+      states.set(u, (s = { seed: u.uSeed.value as number, jets: Array.from({ length: NJ }, () => new Jet()), embers: new Embers(), beats: 0, raise: 0, dropT: 99, kickT: 9 }));
     }
     u.uNight.value = num(p.night, 0.95);
     const t = ctx.time;
@@ -145,6 +162,20 @@ export const pulpo = defineShaderScene({
     s.embers.step(u, dt, 1.5, -0.5);
     // its eyes: a lantern inside each, a pulse on the kick
     u.uEyes.value = 0.8 + 0.6 * f.beatPulse + 0.8 * Math.exp(-s.dropT * 1.5);
+    // ---- the crowd: lit by every torch and the fireball, the lanterns and the glow of its head; the arms up on the drop
+    const crowd = crowds.get(u);
+    if (crowd) {
+      s.jets.forEach((j, i) => {
+        const l = j.light * (i === NT ? 3 : 2);
+        crowd.light(i, jet[i].x, jet[i].y + j.h * 0.4, jet[i].z, i === NT ? 10 : 6, l, l * 0.5, l * 0.15);
+      });
+      crowd.light(NJ, 0, 4.2, -0.2, 6, 0.25, 0.17, 0.09);
+      const glow = 2.4 * (1 + 1.5 * jl[NT]) * (0.85 + 0.3 * f.beatPulse);
+      crowd.light(NJ + 1, 0, 5, 0, 9, glow, glow * 0.6, glow * 0.3);
+      s.kickT = f.beat ? 0 : s.kickT + dt;
+      crowd.uniforms.uKickT.value = s.kickT;
+      crowd.uniforms.uCheer.value = f.section === "drop" ? 1 : 0.15 + 0.6 * (f.section === "build" ? f.buildProgress : 0);
+    }
   },
   fragment: /* glsl */ `
 uniform float uNight;
@@ -173,8 +204,7 @@ float sdCyl(vec3 p, vec3 a, vec3 d, float l, float r) {
 
 const vec3 HEAD = vec3(0., 6.6, -.2);
 const vec3 EYE_D = vec3(.287, .048, .957);
-// what the hit is made of: 0 copper plates, 1 tentacle armour, 2 eye glass, 3 brass rims and teeth, 4 pipes and truck,
-// 5 a person of the crowd
+// what the hit is made of: 0 copper plates, 1 tentacle armour, 2 eye glass, 3 brass rims and teeth, 4 pipes and truck
 float gMat;
 float gDetMat;
 vec3 gTen; // (tentacle, its point along, its segment's own coordinate)
@@ -275,49 +305,10 @@ float tentaclesD(vec3 p, float dmax) {
   return d;
 }
 
-/**
- * The crowd round it: four staggered rows of people facing it, at uneven distances, with gaps; shoulders, legs, now and
- * then arms raised.
- */
-float crowdD(vec3 p) {
-  float r = length(p.xz);
-  float bound = max(abs(r - 14.5) - 4.4, p.y - 2.6);
-  if (bound > .3) return bound;
-  float a = atan(p.z, p.x);
-  float best = 1e3;
-  for (int k = 0; k < 4; k++) {
-    float R = 11.3 + 2.1 * float(k);
-    float N = floor(6.2831853 * R / 1.05);
-    float off = float(k) * .37;
-    float fa = a / 6.2831853 * N + off;
-    float cell = floor(fa + .5);
-    float h = hash12(vec2(cell, float(k) * 7.1));
-    float pe = max((.5 - abs(fract(fa + .5) - .5)) * 6.2831853 * R / N + .1, abs(r - R) - .95);
-    if (h > .38) {
-      float ac = (cell - off + (h - .6) * .35) / N * 6.2831853;
-      vec3 rad = vec3(cos(ac), 0., sin(ac));
-      vec3 c = rad * (R + (hash12(vec2(cell, 3.3 + float(k))) - .5) * 1.2);
-      vec3 q0 = p - c;
-      // in their own frame: across them, up, toward it
-      vec3 q = vec3(dot(q0, vec3(-rad.z, 0., rad.x)), q0.y, dot(q0, -rad));
-      float H = 1.55 + .35 * hash12(vec2(cell, 9.7 + float(k)));
-      vec3 l = vec3(abs(q.x), q.y, q.z);
-      float body = sdEllipsoid(q - vec3(0., H * .66, 0.), vec3(.24, H * .2, .14));
-      body = min(body, sdCapsule(l, vec3(.1, .05, 0.), vec3(.09, H * .5, 0.), .075));
-      body = min(body, length(q - vec3(0., H - .11, 0.)) - .11);
-      if (h > .86) body = min(body, sdCapsule(l, vec3(.2, H * .8, 0.), vec3(.3, H + .42, .1), .055));
-      else body = min(body, sdCapsule(l, vec3(.22, H * .8, 0.), vec3(.26, H * .45, .04), .055));
-      pe = min(pe, body);
-    }
-    best = min(best, pe);
-  }
-  return best;
-}
-
 /** The octopus's parts are all within 8.5 m of its axis; the body below its head, the head's details round it. */
 float sceneD(vec3 p) {
-  float d = crowdD(p);
-  gMat = 5.;
+  float d = 1e3;
+  gMat = 0.;
   float r = length(p.xz - vec2(0., -.2));
   if (r > 9.) {
     float o = r - 8.5;
@@ -361,43 +352,6 @@ vec3 lanterns(vec3 p, vec3 n) {
   return vec3(1., .7, .38) * 9. * max(dot(n, v) * inversesqrt(d2) * .7 + .3, 0.) / (d2 + 3.);
 }
 
-/** The crowd's lights: glow sticks and LEDs at chest or head height, here and there (the same people as crowdD). */
-vec3 crowdLights(vec3 ro, vec3 rd, float tmax) {
-  vec3 col = vec3(0.);
-  for (int k = 0; k < 4; k++) {
-    float R = 11.3 + 2.1 * float(k);
-    // where the ray crosses this row's band (its people stand up to .6 m off its circle): the middle of it
-    float A = dot(rd.xz, rd.xz), B = dot(ro.xz, rd.xz), C = dot(ro.xz, ro.xz) - R * R;
-    float disc = B * B - A * C;
-    if (disc < 0. || A < 1e-6) continue;
-    disc = sqrt(disc);
-    for (int s = 0; s < 2; s++) {
-      float t = (-B + (s == 0 ? -disc : disc)) / A;
-      if (t < .5 || t > tmax + 1.) continue;
-      vec3 p = ro + rd * t;
-      if (p.y > 2.8 || p.y < .3) continue;
-      float N = floor(6.2831853 * R / 1.05);
-      float off = float(k) * .37;
-      float cell = floor(atan(p.z, p.x) / 6.2831853 * N + off + .5);
-      float h = hash12(vec2(cell, float(k) * 7.1));
-      float g = hash12(vec2(cell, 21.7 + float(k)));
-      if (h <= .38 || g < .5) continue;
-      float ac = (cell - off + (h - .6) * .35) / N * 6.2831853;
-      vec3 rad = vec3(cos(ac), 0., sin(ac));
-      float H = 1.55 + .35 * hash12(vec2(cell, 9.7 + float(k)));
-      vec3 lp = rad * (R + (hash12(vec2(cell, 3.3 + float(k))) - .5) * 1.2 - .18) + vec3(0., g > .85 ? H + .02 : H * .7, 0.);
-      vec3 v = lp - ro;
-      float tc = dot(v, rd);
-      if (tc > tmax + .3) continue;
-      float d2 = max(dot(v, v) - tc * tc, 0.);
-      float w = max(.04, tc * gPix);
-      vec3 lc = g < .7 ? vec3(1., .25, .7) : g < .85 ? vec3(.3, .9, 1.) : vec3(.5, 1., .35);
-      col += lc * exp(-d2 / (w * w)) * (.04 / w) * (.04 / w) * 3. * (.7 + .5 * uHat);
-    }
-  }
-  return col;
-}
-
 void main() {
   vec2 uv = (gl_FragCoord.xy - .5 * uRes) / uRes.y;
   gMoon = normalize(vec3(-.5, .3, -1.));
@@ -417,9 +371,9 @@ void main() {
 
   float tG = rd.y < -1e-5 ? -ro.y / rd.y : 1e5;
   float tHit = tG < 3000. ? tG : 1e4;
-  // ---- the octopus and the crowd, inside their box
+  // ---- the octopus, inside its box (the crowd is dust, over it all, hidden behind it by the depth written below)
   bool hit = false;
-  vec3 bmin = vec3(-18., 0., -18.), bmax = vec3(18., 11., 18.);
+  vec3 bmin = vec3(-9.2, 0., -9.4), bmax = vec3(9.2, 11., 9.);
   vec3 m = 1. / rd;
   vec3 ta = (bmin - ro) * m, tb = (bmax - ro) * m;
   vec3 tmn = min(ta, tb), tmx = max(ta, tb);
@@ -443,7 +397,7 @@ void main() {
     sceneD(p);
     float mat = gMat;
     vec3 tn = gTen;
-    // the light: the night, the moon, the lanterns in its cage, the fires, the crowd's glow
+    // the light: the night, the moon, the lanterns in its cage, the fires
     vec3 lit = skyLight() * (.5 + .5 * n.y) + vec3(.62, .7, .95) * .5 * gNight * max(dot(n, gMoon), 0.);
     lit += lanterns(p, n) + fireLight(p, n);
     vec3 r = reflect(rd, n);
@@ -467,14 +421,9 @@ void main() {
     } else if (mat < 3.5) {
       vec3 brass = vec3(.8, .6, .3);
       col = brass * lit * .6 + env * brass;
-    } else if (mat < 4.5) {
+    } else {
       vec3 rust = vec3(.32, .2, .13);
       col = rust * lit * .9 + env * .08;
-    } else {
-      // a person of the crowd: lit by the octopus's glow and its fire from the front, dark from behind
-      vec3 g = vec3(0., 5., 0.) - p;
-      float gl = max(dot(n, normalize(g)), 0.) * 60. / (dot(g, g) + 20.);
-      col = vec3(.2, .15, .12) * (lit * .7 + vec3(1., .6, .3) * gl * (1. + 2. * uJetL[${NT}]));
     }
   } else if (tG < 3000.) {
     vec3 p = ro + rd * tG;
@@ -487,13 +436,14 @@ void main() {
   } else {
     col = playaSky(rd);
   }
-  col += crowdLights(ro, rd, tHit);
   for (int j = 0; j < ${NJ}; j++) {
     vec4 fj = flameJet(ro, rd, uJet[j].xyz, uJet[j].w, uJetOn[j].x, uJetOn[j].y, float(j) * 5.7, tHit);
     col = col * fj.a + fj.rgb;
   }
   col += embersO(ro, rd, tHit);
   gl_FragColor = vec4(hdrOut(col), 1.);
+  // its depth, for the crowd of dust to hide behind it
+  gl_FragDepth = tHit < 5000. ? fragDepth(tHit * dot(rd, normalize(uCamTarget - ro))) : 1.;
 }
 `,
 });
